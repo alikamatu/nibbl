@@ -1,0 +1,17 @@
+.env
+.env.local
+*.pem
+node_modules
+web/.next
+web/out
+backend/data
+backend/bin
+backend/seed-output.json
+data
+dist
+.DS_Store
+*.log
+coverage.out
+playwright-report
+test-results
+/tmp

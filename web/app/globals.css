@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/PlusJakartaSans-VariableFont_wght.ttf") format("truetype");
+  font-weight: 200 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-VariableFont_opsz,wght.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-VariableFont_wght.ttf") format("truetype");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+html, body { background: #F6F8FB; color: #0B1F33; }
+body { font-family: Inter, system-ui, sans-serif; font-size: 16px; line-height: 26px; }
+h1, h2, h3, h4 { font-family: "Plus Jakarta Sans", Inter, sans-serif; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 12px 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.btn-primary { background: #2E5BFF; color: #fff; }
+.btn-primary:disabled { opacity: 0.5; }
+.btn-ghost { background: #fff; color: #0B1F33; border: 1.5px solid #DCE4EE; }
+.btn-dark { background: #0B1F33; color: #fff; }
+.btn-lime { background: #C8F34D; color: #0B1F33; }
+.card { background: #fff; border: 1px solid #DCE4EE; border-radius: 20px; }
+.money { font-family: "JetBrains Mono", Inter, sans-serif; }
+.label {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+input, select, textarea {
+  width: 100%;
+  border: 1.5px solid #DCE4EE;
+  border-radius: 12px;
+  background: #fff;
+  color: #0B1F33;
+  padding: 12px 14px;
+  font: inherit;
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid #2E5BFF; border-color: transparent; }

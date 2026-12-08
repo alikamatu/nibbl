@@ -1,0 +1,3 @@
+Demo menu photographs are sample images from Unsplash, used so the seeded menu has photos:
+margherita, pepperoni, garden pizza, smoky burger, garden bowl, iced latte, still water, chocolate tart.
+Replace them with the restaurant's own photos in the menu manager.

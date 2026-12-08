@@ -1,0 +1,307 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/money"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, guestID primitive.ObjectID) (model.Order, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return model.Order{}, err
+	}
+	cart, err := s.cartFor(ctx, tc)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if len(cart.Lines) == 0 {
+		return model.Order{}, E(400, "Your order is empty. Add something from the menu.")
+	}
+	lines := make([]model.OrderLine, 0, len(cart.Lines))
+	var subtotal int64
+	for _, ln := range cart.Lines {
+		item, err := s.loadItem(ctx, tc.Restaurant.ID, ln.ItemID)
+		if err != nil {
+			return model.Order{}, err
+		}
+		picks := make([]ModPick, 0, len(ln.Modifiers))
+		for _, m := range ln.Modifiers {
+			picks = append(picks, ModPick{GroupID: m.GroupID, OptionID: m.OptionID})
+		}
+		re, err := s.priceLine(item, ln.Qty, picks, ln.Notes)
+		if err != nil {
+			return model.Order{}, err
+		}
+		re.ID = ln.ID
+		lines = append(lines, re)
+		subtotal += re.LineTotal
+	}
+	var code *model.CouponCode
+	discount := int64(0)
+	if strings.TrimSpace(couponCode) != "" {
+		code, discount, err = s.quoteCoupon(ctx, tc.Restaurant, subtotal, couponCode)
+		if err != nil {
+			return model.Order{}, err
+		}
+	}
+	totals := money.Compute(subtotal, discount, tc.Restaurant.ServiceChargeBps, tc.Restaurant.TaxBps)
+	guestName := ""
+	if !guestID.IsZero() {
+		var p model.GuestProfile
+		err := s.c("guest_profiles").FindOne(ctx, bson.M{"_id": guestID, "restaurantId": tc.Restaurant.ID}).Decode(&p)
+		if err == nil {
+			guestName = p.Name
+		} else {
+			guestID = primitive.NilObjectID
+		}
+	}
+	order := model.Order{
+		ID:             primitive.NewObjectID(),
+		RestaurantID:   tc.Restaurant.ID,
+		BranchID:       tc.Branch.ID,
+		TableID:        tc.Table.ID,
+		TableLabel:     tc.Table.Label,
+		GuestProfileID: guestID,
+		GuestName:      guestName,
+		Lines:          lines,
+		Status:         model.OrderNew,
+		PaymentStatus:  model.PayUnpaid,
+		Subtotal:       totals.Subtotal,
+		Discount:       totals.Discount,
+		ServiceCharge:  totals.Service,
+		Tax:            totals.Tax,
+		Total:          totals.Total,
+		Splits:         []model.Split{},
+		CreatedAt:      s.now(),
+		UpdatedAt:      s.now(),
+	}
+	if code != nil {
+		order.CouponCode = code.Code
+		order.CouponCodeID = code.ID
+		order.CouponLabel = code.Offer
+	}
+	err = s.tx(ctx, func(ctx mongo.SessionContext) error {
+		num, err := s.nextNumber(ctx, tc.Restaurant.ID, "ORD")
+		if err != nil {
+			return err
+		}
+		order.Number = num
+		if code != nil {
+			res, err := s.c("coupon_codes").UpdateOne(ctx,
+				bson.M{"_id": code.ID, "status": model.CouponIssued},
+				bson.M{"$set": bson.M{"status": model.CouponReserved, "reservedOrderId": order.ID}},
+			)
+			if err != nil {
+				return err
+			}
+			if res.ModifiedCount == 0 {
+				return E(409, "This coupon has already been used.")
+			}
+		}
+		if _, err := s.c("orders").InsertOne(ctx, order); err != nil {
+			return err
+		}
+		_, err = s.c("carts").UpdateByID(ctx, cart.ID, bson.M{"$set": bson.M{"lines": []model.OrderLine{}, "updatedAt": s.now()}})
+		return err
+	})
+	if err != nil {
+		return model.Order{}, err
+	}
+	cart.Lines = []model.OrderLine{}
+	s.emit(tc.Restaurant.ID, tc.Table.ID, "cart.updated", cart)
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	_, _ = s.c("tables").UpdateByID(ctx, tc.Table.ID, bson.M{"$set": bson.M{"status": "occupied"}})
+	order.Normalize()
+	return order, nil
+}
+
+func (s *Service) SplitEqual(ctx context.Context, token string, orderID primitive.ObjectID, people int) (model.Order, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if people < 2 || people > 12 {
+		return model.Order{}, E(400, "Split the bill between 2 and 12 people.")
+	}
+	var order model.Order
+	err = s.c("orders").FindOne(ctx, bson.M{"_id": orderID, "restaurantId": tc.Restaurant.ID, "tableId": tc.Table.ID}).Decode(&order)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return model.Order{}, E(404, "We couldn't find that order.")
+	}
+	if err != nil {
+		return model.Order{}, err
+	}
+	if order.PaymentStatus == model.PayPaid {
+		return model.Order{}, E(409, "This order is already paid.")
+	}
+	parts := money.EqualSplits(order.Total, people)
+	splits := make([]model.Split, len(parts))
+	for i, amount := range parts {
+		splits[i] = model.Split{
+			ID:     primitive.NewObjectID().Hex(),
+			Label:  "Share " + string(rune('1'+i)),
+			Amount: amount,
+			Status: model.PayUnpaid,
+		}
+	}
+	// labels above break past 9; use numbers
+	for i := range splits {
+		splits[i].Label = "Share " + itoa(i+1)
+	}
+	order.Splits = splits
+	order.UpdatedAt = s.now()
+	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"splits": splits, "updatedAt": order.UpdatedAt}})
+	order.Normalize()
+	return order, err
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primitive.ObjectID, status string) (model.Order, error) {
+	switch status {
+	case model.OrderPreparing, model.OrderReady:
+		if err := actor.Allows(model.RoleKitchen, model.RoleManager, model.RoleOwner); err != nil {
+			return model.Order{}, err
+		}
+	case model.OrderServed:
+		if err := actor.Allows(model.RoleWaiter, model.RoleManager, model.RoleOwner); err != nil {
+			return model.Order{}, err
+		}
+	case model.OrderCancelled:
+		if err := actor.Manage(); err != nil {
+			return model.Order{}, err
+		}
+	default:
+		return model.Order{}, E(400, "That status isn't one we use.")
+	}
+	order, err := s.ownOrder(ctx, actor, orderID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if status == model.OrderCancelled {
+		return s.cancelOrder(ctx, order)
+	}
+	allowed := map[string]string{
+		model.OrderNew:       model.OrderPreparing,
+		model.OrderPreparing: model.OrderReady,
+		model.OrderReady:     model.OrderServed,
+	}
+	if allowed[order.Status] != status {
+		return model.Order{}, E(409, "Move the order one step at a time.")
+	}
+	now := s.now()
+	order.Status = status
+	order.UpdatedAt = now
+	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"status": status, "updatedAt": now}})
+	if err != nil {
+		return model.Order{}, err
+	}
+	if status == model.OrderServed {
+		_, _ = s.c("tables").UpdateByID(ctx, order.TableID, bson.M{"$set": bson.M{"status": "free"}})
+	}
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	return order, nil
+}
+
+func (s *Service) cancelOrder(ctx context.Context, order model.Order) (model.Order, error) {
+	if order.PaymentStatus == model.PayPaid {
+		return model.Order{}, E(409, "This order is already paid.")
+	}
+	now := s.now()
+	err := s.tx(ctx, func(ctx mongo.SessionContext) error {
+		if !order.CouponCodeID.IsZero() {
+			_, err := s.c("coupon_codes").UpdateOne(ctx,
+				bson.M{"_id": order.CouponCodeID, "status": model.CouponReserved, "reservedOrderId": order.ID},
+				bson.M{"$set": bson.M{"status": model.CouponIssued}, "$unset": bson.M{"reservedOrderId": ""}},
+			)
+			if err != nil {
+				return err
+			}
+		}
+		_, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"status": model.OrderCancelled, "updatedAt": now}})
+		return err
+	})
+	if err != nil {
+		return model.Order{}, err
+	}
+	order.Status = model.OrderCancelled
+	order.UpdatedAt = now
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	return order, nil
+}
+
+func (s *Service) ListOrders(ctx context.Context, actor Actor, branchID primitive.ObjectID) ([]model.Order, error) {
+	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter, model.RoleKitchen); err != nil {
+		return nil, err
+	}
+	filter := bson.M{
+		"restaurantId": actor.RestaurantID,
+		"$or": []bson.M{
+			{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady}}},
+			{"status": model.OrderServed, "updatedAt": bson.M{"$gte": s.now().Add(-18 * time.Hour)}},
+		},
+	}
+	if !branchID.IsZero() {
+		filter["branchId"] = branchID
+	} else if !actor.BranchID.IsZero() && (actor.Role == model.RoleKitchen || actor.Role == model.RoleWaiter) {
+		filter["branchId"] = actor.BranchID
+	}
+	cur, err := s.c("orders").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(200))
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	out := []model.Order{}
+	for cur.Next(ctx) {
+		var o model.Order
+		if err := cur.Decode(&o); err != nil {
+			return nil, err
+		}
+		o.Normalize()
+		out = append(out, o)
+	}
+	return out, cur.Err()
+}
+
+func (s *Service) GuestOrder(ctx context.Context, token string, orderID primitive.ObjectID) (model.Order, *model.Receipt, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return model.Order{}, nil, err
+	}
+	var order model.Order
+	err = s.c("orders").FindOne(ctx, bson.M{"_id": orderID, "restaurantId": tc.Restaurant.ID, "tableId": tc.Table.ID}).Decode(&order)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return model.Order{}, nil, E(404, "We couldn't find that order.")
+	}
+	if err != nil {
+		return model.Order{}, nil, err
+	}
+	order.Normalize()
+	var rec model.Receipt
+	err = s.c("receipts").FindOne(ctx, bson.M{"orderId": order.ID}).Decode(&rec)
+	if err != nil {
+		return order, nil, nil
+	}
+	return order, &rec, nil
+}

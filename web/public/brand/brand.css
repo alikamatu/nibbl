@@ -1,0 +1,51 @@
+/* Nibbl brand tokens, Clean Scan. Generated. */
+:root {
+  --nibbl-midnight: #0B1F33;
+  --nibbl-scan-blue: #2E5BFF;
+  --nibbl-paper: #F6F8FB;
+  --nibbl-mist: #DCE4EE;
+  --nibbl-signal-lime: #C8F34D;
+  --nibbl-slate: #5B6B7F;
+  --nibbl-alert: #D7263D; /* proposed functional colour */
+  --nibbl-white: #FFFFFF;
+
+  --nibbl-font-heading: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --nibbl-font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --nibbl-font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --nibbl-radius-sm: 8px;
+  --nibbl-radius-md: 12px;
+  --nibbl-radius-lg: 20px;
+  --nibbl-radius-xl: 28px;
+  --nibbl-radius-pill: 999px;
+
+  --nibbl-display-size: 4.5rem; --nibbl-display-line: 4.75rem;
+  --nibbl-h1-size: 3.5rem; --nibbl-h1-line: 3.75rem;
+  --nibbl-h2-size: 2.5rem; --nibbl-h2-line: 2.875rem;
+  --nibbl-h3-size: 1.75rem; --nibbl-h3-line: 2.125rem;
+  --nibbl-h4-size: 1.25rem; --nibbl-h4-line: 1.75rem;
+  --nibbl-body-lg-size: 1.25rem; --nibbl-body-lg-line: 2rem;
+  --nibbl-body-size: 1rem; --nibbl-body-line: 1.625rem;
+  --nibbl-small-size: 0.875rem; --nibbl-small-line: 1.375rem;
+  --nibbl-caption-size: 0.75rem; --nibbl-caption-line: 1rem;
+  --nibbl-label-size: 0.75rem; --nibbl-label-line: 1rem;
+  --nibbl-code-size: 0.875rem; --nibbl-code-line: 1.375rem;
+}
+
+/* Semantic helpers */
+body { background: var(--nibbl-paper); color: var(--nibbl-midnight); font-family: var(--nibbl-font-body); font-size: 1rem; line-height: 1.625rem; }
+.nibbl-display { font-family: var(--nibbl-font-heading); font-size: var(--nibbl-display-size); line-height: var(--nibbl-display-line); font-weight: 800; letter-spacing: -0.035em; }
+.nibbl-h1 { font-family: var(--nibbl-font-heading); font-size: var(--nibbl-h1-size); line-height: var(--nibbl-h1-line); font-weight: 800; letter-spacing: -0.03em; }
+.nibbl-h2 { font-family: var(--nibbl-font-heading); font-size: var(--nibbl-h2-size); line-height: var(--nibbl-h2-line); font-weight: 800; letter-spacing: -0.025em; }
+.nibbl-h3 { font-family: var(--nibbl-font-heading); font-size: var(--nibbl-h3-size); line-height: var(--nibbl-h3-line); font-weight: 700; letter-spacing: -0.02em; }
+.nibbl-h4 { font-family: var(--nibbl-font-heading); font-size: var(--nibbl-h4-size); line-height: var(--nibbl-h4-line); font-weight: 700; letter-spacing: -0.01em; }
+.nibbl-body-lg { font-family: var(--nibbl-font-body); font-size: var(--nibbl-body-lg-size); line-height: var(--nibbl-body-lg-line); font-weight: 400; letter-spacing: 0em; }
+.nibbl-body { font-family: var(--nibbl-font-body); font-size: var(--nibbl-body-size); line-height: var(--nibbl-body-line); font-weight: 400; letter-spacing: 0em; }
+.nibbl-small { font-family: var(--nibbl-font-body); font-size: var(--nibbl-small-size); line-height: var(--nibbl-small-line); font-weight: 500; letter-spacing: 0em; }
+.nibbl-caption { font-family: var(--nibbl-font-body); font-size: var(--nibbl-caption-size); line-height: var(--nibbl-caption-line); font-weight: 500; letter-spacing: 0.01em; }
+.nibbl-label { font-family: var(--nibbl-font-mono); font-size: var(--nibbl-label-size); line-height: var(--nibbl-label-line); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.nibbl-code { font-family: var(--nibbl-font-mono); font-size: var(--nibbl-code-size); line-height: var(--nibbl-code-line); font-weight: 500; letter-spacing: 0em; }
+
+@font-face { font-family: 'Plus Jakarta Sans'; src: url('fonts/PlusJakartaSans-VariableFont_wght.ttf') format('truetype'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/Inter-VariableFont_opsz,wght.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono-VariableFont_wght.ttf') format('truetype'); font-weight: 100 800; font-display: swap; }

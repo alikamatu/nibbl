@@ -1,0 +1,7 @@
+name,key,hex,r,g,b,role,share_percent
+Midnight,midnight,#0B1F33,11,31,51,"Text, dark surfaces, primary logo colour",20
+Scan Blue,scan-blue,#2E5BFF,46,91,255,"Primary action colour",15
+Paper,paper,#F6F8FB,246,248,251,"Default background",45
+Mist,mist,#DCE4EE,220,228,238,"Cards, dividers, quiet fills",10
+Signal Lime,signal-lime,#C8F34D,200,243,77,"Highlight and success accent",5
+Slate,slate,#5B6B7F,91,107,127,"Secondary text",5

@@ -1,0 +1,61 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"io"
+
+	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/pdf"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+func listAll[T any](ctx context.Context, coll *mongo.Collection, filter bson.M) ([]T, error) {
+	cur, err := coll.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(500))
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	out := []T{}
+	for cur.Next(ctx) {
+		var doc T
+		if err := cur.Decode(&doc); err != nil {
+			return nil, err
+		}
+		out = append(out, doc)
+	}
+	return out, cur.Err()
+}
+
+func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }
+
+func renderReceipt(s *Service, rec model.Receipt) ([]byte, error) {
+	return pdf.RenderReceipt(s.Cfg.FontDir, s.Cfg.BrandDir, rec)
+}
+
+func (s *Service) deliver(ctx context.Context, msg model.Message) error {
+	if msg.ID.IsZero() {
+		msg.ID = primitive.NewObjectID()
+	}
+	if msg.CreatedAt.IsZero() {
+		msg.CreatedAt = s.now()
+	}
+	if s.Sender == nil {
+		msg.Status = "logged"
+		msg.ProviderRef = "log"
+	} else {
+		ref, err := s.Sender.Send(ctx, msg.Channel, msg.To, msg.Body)
+		if err != nil {
+			msg.Status = "failed"
+			msg.Error = err.Error()
+		} else {
+			msg.Status = "logged"
+			msg.ProviderRef = ref
+		}
+	}
+	_, err := s.c("messages").InsertOne(ctx, msg)
+	return err
+}

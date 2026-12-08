@@ -1,0 +1,252 @@
+{
+  "$description": "Nibbl design tokens, Clean Scan direction. Format follows the W3C Design Tokens draft ($type / $value).",
+  "color": {
+    "midnight": {
+      "$type": "color",
+      "$value": "#0B1F33",
+      "$description": "Text, dark surfaces, primary logo colour",
+      "rgb": [
+        11,
+        31,
+        51
+      ]
+    },
+    "scan-blue": {
+      "$type": "color",
+      "$value": "#2E5BFF",
+      "$description": "Primary action colour",
+      "rgb": [
+        46,
+        91,
+        255
+      ]
+    },
+    "paper": {
+      "$type": "color",
+      "$value": "#F6F8FB",
+      "$description": "Default background",
+      "rgb": [
+        246,
+        248,
+        251
+      ]
+    },
+    "mist": {
+      "$type": "color",
+      "$value": "#DCE4EE",
+      "$description": "Cards, dividers, quiet fills",
+      "rgb": [
+        220,
+        228,
+        238
+      ]
+    },
+    "signal-lime": {
+      "$type": "color",
+      "$value": "#C8F34D",
+      "$description": "Highlight and success accent",
+      "rgb": [
+        200,
+        243,
+        77
+      ]
+    },
+    "slate": {
+      "$type": "color",
+      "$value": "#5B6B7F",
+      "$description": "Secondary text",
+      "rgb": [
+        91,
+        107,
+        127
+      ]
+    }
+  },
+  "fontFamily": {
+    "heading": {
+      "$type": "fontFamily",
+      "$value": "'Plus Jakarta Sans', 'Inter', system-ui, sans-serif"
+    },
+    "body": {
+      "$type": "fontFamily",
+      "$value": "'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif"
+    },
+    "mono": {
+      "$type": "fontFamily",
+      "$value": "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace"
+    }
+  },
+  "fontSize": {
+    "display": {
+      "$type": "dimension",
+      "$value": "72px",
+      "lineHeight": "76px",
+      "fontWeight": 800,
+      "letterSpacing": "-0.035em",
+      "fontFamily": "heading",
+      "$description": "Hero headlines, one per layout"
+    },
+    "h1": {
+      "$type": "dimension",
+      "$value": "56px",
+      "lineHeight": "60px",
+      "fontWeight": 800,
+      "letterSpacing": "-0.03em",
+      "fontFamily": "heading",
+      "$description": "Page titles"
+    },
+    "h2": {
+      "$type": "dimension",
+      "$value": "40px",
+      "lineHeight": "46px",
+      "fontWeight": 800,
+      "letterSpacing": "-0.025em",
+      "fontFamily": "heading",
+      "$description": "Section titles"
+    },
+    "h3": {
+      "$type": "dimension",
+      "$value": "28px",
+      "lineHeight": "34px",
+      "fontWeight": 700,
+      "letterSpacing": "-0.02em",
+      "fontFamily": "heading",
+      "$description": "Card and panel titles"
+    },
+    "h4": {
+      "$type": "dimension",
+      "$value": "20px",
+      "lineHeight": "28px",
+      "fontWeight": 700,
+      "letterSpacing": "-0.01em",
+      "fontFamily": "heading",
+      "$description": "Small headings, list titles"
+    },
+    "body-lg": {
+      "$type": "dimension",
+      "$value": "20px",
+      "lineHeight": "32px",
+      "fontWeight": 400,
+      "letterSpacing": "0em",
+      "fontFamily": "body",
+      "$description": "Intro paragraphs"
+    },
+    "body": {
+      "$type": "dimension",
+      "$value": "16px",
+      "lineHeight": "26px",
+      "fontWeight": 400,
+      "letterSpacing": "0em",
+      "fontFamily": "body",
+      "$description": "Default text (never below 16px on guest screens)"
+    },
+    "small": {
+      "$type": "dimension",
+      "$value": "14px",
+      "lineHeight": "22px",
+      "fontWeight": 500,
+      "letterSpacing": "0em",
+      "fontFamily": "body",
+      "$description": "Helper text, metadata"
+    },
+    "caption": {
+      "$type": "dimension",
+      "$value": "12px",
+      "lineHeight": "16px",
+      "fontWeight": 500,
+      "letterSpacing": "0.01em",
+      "fontFamily": "body",
+      "$description": "Fine print, legal, receipt notes"
+    },
+    "label": {
+      "$type": "dimension",
+      "$value": "12px",
+      "lineHeight": "16px",
+      "fontWeight": 700,
+      "letterSpacing": "0.08em",
+      "fontFamily": "mono",
+      "$description": "Uppercase labels, codes, table numbers"
+    },
+    "code": {
+      "$type": "dimension",
+      "$value": "14px",
+      "lineHeight": "22px",
+      "fontWeight": 500,
+      "letterSpacing": "0em",
+      "fontFamily": "mono",
+      "$description": "Receipt numbers, coupon codes, tabular data"
+    }
+  },
+  "radius": {
+    "sm": {
+      "$type": "dimension",
+      "$value": "8px"
+    },
+    "md": {
+      "$type": "dimension",
+      "$value": "12px"
+    },
+    "lg": {
+      "$type": "dimension",
+      "$value": "20px"
+    },
+    "xl": {
+      "$type": "dimension",
+      "$value": "28px"
+    },
+    "pill": {
+      "$type": "dimension",
+      "$value": "999px"
+    }
+  },
+  "spacing": {
+    "1": {
+      "$type": "dimension",
+      "$value": "4px"
+    },
+    "2": {
+      "$type": "dimension",
+      "$value": "8px"
+    },
+    "3": {
+      "$type": "dimension",
+      "$value": "12px"
+    },
+    "4": {
+      "$type": "dimension",
+      "$value": "16px"
+    },
+    "6": {
+      "$type": "dimension",
+      "$value": "24px"
+    },
+    "8": {
+      "$type": "dimension",
+      "$value": "32px"
+    },
+    "12": {
+      "$type": "dimension",
+      "$value": "48px"
+    },
+    "16": {
+      "$type": "dimension",
+      "$value": "64px"
+    },
+    "24": {
+      "$type": "dimension",
+      "$value": "96px"
+    }
+  },
+  "functional": {
+    "alert": {
+      "$type": "color",
+      "$value": "#D7263D",
+      "$description": "PROPOSED: error and destructive states (not part of the approved six). 5.0:1 on White.",
+      "rgb": [
+        215,
+        38,
+        61
+      ]
+    }
+  }
+}

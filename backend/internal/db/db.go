@@ -1,0 +1,78 @@
+package db
+
+import (
+	"context"
+	"time"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+func Connect(ctx context.Context, uri string) (*mongo.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
+	if err != nil {
+		return nil, err
+	}
+	if err := client.Ping(ctx, nil); err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
+	type spec struct {
+		coll string
+		idx  []mongo.IndexModel
+	}
+	uniq := func() *options.IndexOptions { return options.Index().SetUnique(true) }
+	phonePartial := options.Index().SetUnique(true).SetPartialFilterExpression(bson.M{"phone": bson.M{"$gt": ""}})
+	emailPartial := options.Index().SetUnique(true).SetPartialFilterExpression(bson.M{"email": bson.M{"$gt": ""}})
+	specs := []spec{
+		{"restaurants", []mongo.IndexModel{{Keys: bson.D{{Key: "slug", Value: 1}}, Options: uniq()}}},
+		{"staff", []mongo.IndexModel{{Keys: bson.D{{Key: "email", Value: 1}}, Options: uniq()}}},
+		{"branches", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}}}}},
+		{"tables", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "token", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "branchId", Value: 1}}},
+		}},
+		{"categories", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "sort", Value: 1}}}}},
+		{"items", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "categoryId", Value: 1}}}}},
+		{"carts", []mongo.IndexModel{{Keys: bson.D{{Key: "tableId", Value: 1}}, Options: uniq()}}},
+		{"orders", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}}},
+			{Keys: bson.D{{Key: "guestProfileId", Value: 1}, {Key: "paidAt", Value: -1}}},
+		}},
+		{"payments", []mongo.IndexModel{{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()}}},
+		{"receipts", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "number", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "orderId", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+		}},
+		{"coupon_codes", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "code", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "guestProfileId", Value: 1}}},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+		}},
+		{"coupons", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}}}}},
+		{"guest_profiles", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "phone", Value: 1}}, Options: phonePartial},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "email", Value: 1}}, Options: emailPartial},
+			{Keys: bson.D{{Key: "unsubToken", Value: 1}}},
+		}},
+		{"jobs", []mongo.IndexModel{{Keys: bson.D{{Key: "status", Value: 1}, {Key: "runAt", Value: 1}}}}},
+		{"waiter_calls", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		{"feedback", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		{"messages", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		{"otp_codes", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "destination", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+	}
+	for _, s := range specs {
+		if _, err := database.Collection(s.coll).Indexes().CreateMany(ctx, s.idx); err != nil {
+			return err
+		}
+	}
+	return nil
+}

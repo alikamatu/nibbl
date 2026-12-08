@@ -1,0 +1,16 @@
+/* Tailwind v4: @import 'tailwindcss'; @import './tailwind-theme.css'; */
+@theme {
+  --color-midnight: #0B1F33;
+  --color-scan-blue: #2E5BFF;
+  --color-paper: #F6F8FB;
+  --color-mist: #DCE4EE;
+  --color-signal-lime: #C8F34D;
+  --color-slate: #5B6B7F;
+  --color-alert: #D7263D;
+  --font-heading: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+}
