@@ -5,7 +5,8 @@ import { LoginForm } from "@/components/auth/LoginForm";
 
 export const metadata: Metadata = pageMeta({
   title: "Sign in",
-  description: "Sign in to Nibbl to run live orders, tables, coupons and your customer list. For the restaurant team; guests never need a password.",
+  description:
+    "Sign in to Nibbl to run live orders, tables, coupons and your customer list. For the restaurant team; guests never need a password.",
   path: "/login",
 });
 

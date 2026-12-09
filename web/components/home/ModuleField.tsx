@@ -159,7 +159,14 @@ export function ModuleField({ className = "" }: { className?: string }) {
       ref={ref}
       aria-hidden="true"
       className={className}
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", pointerEvents: "none" }}
+      style={{
+        position: "absolute",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        display: "block",
+        pointerEvents: "none",
+      }}
     />
   );
 }

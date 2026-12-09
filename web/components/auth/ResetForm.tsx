@@ -24,7 +24,9 @@ export function ResetForm({ token }: { token: string }) {
         <p className="label text-scan">Password help</p>
         <h1 className="auth-title">This link isn&apos;t complete.</h1>
         <p className="auth-lead">Open the link from your email again, or ask for a new one.</p>
-        <Link href="/forgot-password" className="pill pill-blue pill-lg mt-8 w-full">Send a new link</Link>
+        <Link href="/forgot-password" className="u-btn u-btn-primary u-btn-lg u-btn-block mt-8">
+          Send a new link
+        </Link>
       </div>
     );
   }
@@ -46,8 +48,12 @@ export function ResetForm({ token }: { token: string }) {
 
   return (
     <div className="auth-card">
-      <p data-reveal className="label text-scan">Password help</p>
-      <h1 data-reveal className="auth-title" style={{ "--d": "80ms" } as React.CSSProperties}>Choose a new password.</h1>
+      <p data-reveal className="label text-scan">
+        Password help
+      </p>
+      <h1 data-reveal className="auth-title" style={{ "--d": "80ms" } as React.CSSProperties}>
+        Choose a new password.
+      </h1>
       <p data-reveal className="auth-lead" style={{ "--d": "160ms" } as React.CSSProperties}>
         You&apos;ll be signed in as soon as it&apos;s saved.
       </p>
@@ -57,12 +63,33 @@ export function ResetForm({ token }: { token: string }) {
           {err.includes("expired") ? (
             <>
               {" "}
-              <Link href="/forgot-password" className="font-semibold underline">Send a new link</Link>
+              <Link href="/forgot-password" className="font-semibold underline">
+                Send a new link
+              </Link>
             </>
           ) : null}
         </FormAlert>
-        <PasswordField label="New password" name="new-password" autoComplete="new-password" required minLength={8} maxLength={72} value={password} onChange={(e) => setPassword(e.target.value)} showStrength />
-        <PasswordField label="Confirm new password" name="confirm-password" autoComplete="new-password" required minLength={8} maxLength={72} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        <PasswordField
+          label="New password"
+          name="new-password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={72}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          showStrength
+        />
+        <PasswordField
+          label="Confirm new password"
+          name="confirm-password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={72}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
         <Submit busy={busy}>Save and sign in</Submit>
       </form>
     </div>

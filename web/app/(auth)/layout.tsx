@@ -16,20 +16,37 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <Link href="/" className="nav-link inline-flex gap-2 text-[15px] font-medium">
               <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true">
-                <path d="M16 10H5m0 0 4.5-4.5M5 10l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d="M16 10H5m0 0 4.5-4.5M5 10l4.5 4.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
               </svg>
               Back to site
             </Link>
           </header>
 
-          <main id="main" className="auth-main">{children}</main>
+          <main id="main" className="auth-main">
+            {children}
+          </main>
 
           <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate">
-            <p>© {new Date().getFullYear()} {site.name}</p>
+            <p>
+              © {new Date().getFullYear()} {site.name}
+            </p>
             <nav aria-label="Help" className="flex gap-5">
-              <Link href="/about" className="hover:text-midnight">About</Link>
-              <Link href="/pricing" className="hover:text-midnight">Pricing</Link>
-              <Link href="/#faq" className="hover:text-midnight">Questions</Link>
+              <Link href="/about" className="hover:text-midnight">
+                About
+              </Link>
+              <Link href="/pricing" className="hover:text-midnight">
+                Pricing
+              </Link>
+              <Link href="/#faq" className="hover:text-midnight">
+                Questions
+              </Link>
             </nav>
           </footer>
         </div>
@@ -48,10 +65,20 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               <Words text="come back." start={5} className="text-lime" />
             </p>
             <div className="relative mt-auto h-[300px]">
-              <div className="absolute left-0 top-0"><div className="float-y" style={v({ "--fd": "-1s" })}><BoardSnippet /></div></div>
-              <div className="absolute bottom-0 right-0"><div className="float-y" style={v({ "--fd": "-3s" })}><ReceiptChip /></div></div>
+              <div className="absolute left-0 top-0">
+                <div className="float-y" style={v({ "--fd": "-1s" })}>
+                  <BoardSnippet />
+                </div>
+              </div>
+              <div className="absolute bottom-0 right-0">
+                <div className="float-y" style={v({ "--fd": "-3s" })}>
+                  <ReceiptChip />
+                </div>
+              </div>
             </div>
-            <div className="auth-ripple"><RippleGrid /></div>
+            <div className="auth-ripple">
+              <RippleGrid />
+            </div>
           </div>
         </aside>
       </div>

@@ -43,14 +43,16 @@ export function HomeMotion() {
             }
           }
         },
-        { rootMargin: "0px 0px -8% 0px", threshold: 0 },
+        { rootMargin: "0px 0px -8% 0px", threshold: 0 }
       );
       reveals.forEach((el) => io!.observe(el));
     }
 
     const progress = q("[data-progress]");
     const parallax = q("[data-parallax]");
-    const stacks = q("[data-stack]").map((el) => Array.from(el.querySelectorAll<HTMLElement>("[data-stack-card]")));
+    const stacks = q("[data-stack]").map((el) =>
+      Array.from(el.querySelectorAll<HTMLElement>("[data-stack-card]"))
+    );
     const marquees = q("[data-marquee]").map((el) => ({
       track: el.firstElementChild as HTMLElement,
       x: 0,

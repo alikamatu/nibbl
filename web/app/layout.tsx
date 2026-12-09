@@ -1,14 +1,24 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { UIProvider } from "@/components/ui/Toast";
 import { site } from "@/lib/site";
 import "./globals.css";
+import "@/components/ui/ui.css";
 
 // Self-hosted through next/font: hashed, long-cached files and size-matched fallbacks (no layout shift).
 // Only the heading face is preloaded: the hero headline is what paints first.
 const heading = localFont({
   src: [
-    { path: "../public/fonts/PlusJakartaSans-VariableFont_wght.ttf", weight: "200 800", style: "normal" },
-    { path: "../public/fonts/PlusJakartaSans-Italic-VariableFont_wght.ttf", weight: "200 800", style: "italic" },
+    {
+      path: "../public/fonts/PlusJakartaSans-VariableFont_wght.ttf",
+      weight: "200 800",
+      style: "normal",
+    },
+    {
+      path: "../public/fonts/PlusJakartaSans-Italic-VariableFont_wght.ttf",
+      weight: "200 800",
+      style: "italic",
+    },
   ],
   variable: "--font-heading",
   display: "swap",
@@ -57,9 +67,23 @@ export const metadata: Metadata = {
     description: site.description,
     locale: "en_US",
   },
-  twitter: { card: "summary_large_image", title: `${site.name}: ${site.tagline}`, description: site.description },
-  robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 } },
-  icons: { icon: [{ url: "/favicon.svg", type: "image/svg+xml" }, { url: "/favicon.ico", sizes: "any" }], apple: "/apple-touch-icon-180.png" },
+  twitter: {
+    card: "summary_large_image",
+    title: `${site.name}: ${site.tagline}`,
+    description: site.description,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 },
+  },
+  icons: {
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "any" },
+    ],
+    apple: "/apple-touch-icon-180.png",
+  },
   manifest: "/site.webmanifest",
   formatDetection: { telephone: false },
 };
@@ -78,8 +102,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`${heading.variable} ${body.variable} ${mono.variable}`}>
       <body>
-        <a href="#main" className="skip-link">Skip to content</a>
-        {children}
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
+        <UIProvider>{children}</UIProvider>
       </body>
     </html>
   );

@@ -1,66 +1,259 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { staffApi, useCurrency, useStaff } from "@/components/dash/Shell";
-import { API } from "@/lib/format";
-import { money, when } from "@/lib/format";
+import { PageHeader, errText, staffApi, useCurrency, useStaff } from "@/components/dash/Shell";
+import { Alert, Badge, Button, EmptyState, Segmented, Skeleton, useToast } from "@/components/ui";
+import { IconOrders } from "@/components/ui/icons";
+import { API, money, when } from "@/lib/format";
 
-type Order = { id: string; tableLabel: string; status: string; paymentStatus: string; total: number; createdAt: string; lines: { name: string; qty: number }[]; number: string };
+type Order = {
+  id: string;
+  tableLabel: string;
+  status: string;
+  paymentStatus: string;
+  total: number;
+  createdAt: string;
+  lines: { name: string; qty: number }[];
+  number: string;
+};
 
 const cols = ["new", "preparing", "ready", "served"] as const;
+type Col = (typeof cols)[number];
+const colName: Record<Col, string> = {
+  new: "New",
+  preparing: "Preparing",
+  ready: "Ready",
+  served: "Served",
+};
+const colTone = { new: "blue", preparing: "amber", ready: "lime", served: "neutral" } as const;
+
+const payTone = (s: string) => (s === "paid" ? "green" : s === "pay_later" ? "amber" : "neutral");
+const payName = (s: string) =>
+  s === "paid" ? "Paid" : s === "pay_later" ? "Pay at counter" : "Not paid";
 
 export default function OrdersPage() {
   const profile = useStaff();
   const currency = useCurrency();
-  const [orders, setOrders] = useState<Order[]>([]);
+  const toast = useToast();
+  const [orders, setOrders] = useState<Order[] | null>(null);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [view, setView] = useState<"board" | "list">("board");
+
   async function load() {
-    try { setOrders(await staffApi<Order[]>("/api/orders")); setErr(""); }
-    catch (e) { setErr(e instanceof Error ? e.message : "That didn't go through."); }
+    try {
+      setOrders(await staffApi<Order[]>("/api/orders"));
+      setErr("");
+    } catch (e) {
+      setErr(errText(e));
+    }
   }
   useEffect(() => {
     void load();
-    const es = new WebSocket(`${API.replace("http", "ws")}/api/ws?token=${localStorage.getItem("nibbl.staff.token") || ""}`);
-    es.onmessage = () => void load();
+    const ws = new WebSocket(
+      `${API.replace("http", "ws")}/api/ws?token=${localStorage.getItem("nibbl.staff.token") || ""}`
+    );
+    ws.onmessage = () => void load();
     const t = setInterval(() => void load(), 5000);
-    return () => { es.close(); clearInterval(t); };
+    return () => {
+      ws.close();
+      clearInterval(t);
+    };
   }, []);
+
   const role = profile?.staff.role;
-  async function move(id: string, status: string) {
-    await staffApi(`/api/orders/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
-    await load();
+  async function run(id: string, fn: () => Promise<unknown>, done: string) {
+    setBusy(id);
+    try {
+      await fn();
+      await load();
+      toast.success(done);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
   }
-  async function paid(id: string) {
-    await staffApi(`/api/orders/${id}/mark-paid`, { method: "POST", body: "{}" });
-    await load();
-  }
+  const move = (o: Order, status: Col) =>
+    run(
+      o.id + status,
+      () =>
+        staffApi(`/api/orders/${o.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        }),
+      `${o.tableLabel} is ${colName[status].toLowerCase()}.`
+    );
+  const paid = (o: Order) =>
+    run(
+      o.id + "paid",
+      () => staffApi(`/api/orders/${o.id}/mark-paid`, { method: "POST", body: "{}" }),
+      `${o.tableLabel} marked paid.`
+    );
+
+  const ticketProps = { role, view, currency, busy, move, paid };
+  const open = orders?.filter((o) => o.status !== "served").length ?? 0;
+
   return (
-    <div>
-      <h1 className="font-heading text-4xl font-extrabold">Live orders</h1>
-      {err && <p className="mt-2 text-alert">{err}</p>}
-      {orders.length === 0 && <p className="mt-6 text-slate">No orders yet. New orders will show up here.</p>}
-      <div className="mt-6 grid gap-4 lg:grid-cols-4">
-        {cols.map((status) => (
-          <section key={status}>
-            <h2 className="label text-slate">{status}</h2>
-            <div className="mt-2 space-y-3">
-              {orders.filter((o) => o.status === status).map((o) => (
-                <article key={o.id} className="card p-4">
-                  <div className="flex justify-between"><span className="font-heading text-lg font-bold">{o.tableLabel}</span><span className="money text-xs">{money(o.total, currency)}</span></div>
-                  <p className="text-xs text-slate">{when(o.createdAt)} · {o.paymentStatus.replace("_", " ")}</p>
-                  <ul className="mt-2 text-sm">{o.lines.map((l, i) => <li key={i}>{l.qty} × {l.name}</li>)}</ul>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {status === "new" && role !== "waiter" && <button className="btn btn-primary !px-3 !py-2 text-sm" onClick={() => move(o.id, "preparing")}>Start</button>}
-                    {status === "preparing" && role !== "waiter" && <button className="btn btn-primary !px-3 !py-2 text-sm" onClick={() => move(o.id, "ready")}>Ready</button>}
-                    {status === "ready" && role !== "kitchen" && <button className="btn btn-primary !px-3 !py-2 text-sm" onClick={() => move(o.id, "served")}>Served</button>}
-                    {o.paymentStatus !== "paid" && role !== "kitchen" && <button className="btn btn-ghost !px-3 !py-2 text-sm" onClick={() => paid(o.id)}>Paid at counter</button>}
-                  </div>
-                </article>
-              ))}
+    <>
+      <PageHeader
+        eyebrow={
+          <Badge tone="green" live className="normal-case tracking-normal">
+            Live
+          </Badge>
+        }
+        title="Orders"
+        description={
+          orders
+            ? open
+              ? `${open} open ${open === 1 ? "order" : "orders"}. New ones appear here as guests place them.`
+              : "All caught up. New orders appear here as guests place them."
+            : "Connecting to the kitchen board…"
+        }
+        actions={
+          <Segmented
+            label="Layout"
+            size="sm"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "board", label: "Board" },
+              { value: "list", label: "List" },
+            ]}
+            className="w-full sm:w-[200px]"
+          />
+        }
+      />
+      {err ? (
+        <Alert tone="error" className="mb-5">
+          {err}
+        </Alert>
+      ) : null}
+
+      {orders === null ? (
+        <div className="dash-board">
+          {cols.map((c) => (
+            <div key={c} className="dash-col">
+              <Skeleton className="mx-2 mb-4 mt-2 h-5 w-24" />
+              <Skeleton className="h-40 rounded-[20px]" />
             </div>
-          </section>
-        ))}
+          ))}
+        </div>
+      ) : orders.length === 0 ? (
+        <EmptyState icon={<IconOrders size={26} />} title="No orders yet">
+          When a guest scans a table card and orders, it lands here for the kitchen and the floor.
+        </EmptyState>
+      ) : view === "board" ? (
+        <div className="dash-board">
+          {cols.map((status) => {
+            const list = orders.filter((o) => o.status === status);
+            return (
+              <section key={status} className="dash-col" aria-labelledby={`col-${status}`}>
+                <div className="dash-col-head">
+                  <h2 id={`col-${status}`} className="text-[15px] font-semibold">
+                    {colName[status]}
+                  </h2>
+                  <Badge tone={colTone[status]}>{list.length}</Badge>
+                </div>
+                <div className="grid gap-3">
+                  {list.length ? (
+                    list.map((o) => <Ticket key={o.id} o={o} {...ticketProps} />)
+                  ) : (
+                    <p className="rounded-[20px] border-2 border-dashed border-[rgba(11,31,51,0.08)] px-4 py-8 text-center text-sm text-slate">
+                      Nothing {colName[status].toLowerCase()}
+                    </p>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {orders.map((o) => (
+            <Ticket key={o.id} o={o} {...ticketProps} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+type TicketProps = {
+  o: Order;
+  role?: string;
+  view: "board" | "list";
+  currency: string;
+  busy: string;
+  move: (o: Order, status: Col) => void;
+  paid: (o: Order) => void;
+};
+
+function Ticket({ o, role, view, currency, busy, move, paid }: TicketProps) {
+  const next: Col | null =
+    o.status === "new" && role !== "waiter"
+      ? "preparing"
+      : o.status === "preparing" && role !== "waiter"
+        ? "ready"
+        : o.status === "ready" && role !== "kitchen"
+          ? "served"
+          : null;
+  const nextLabel = next === "preparing" ? "Start" : next === "ready" ? "Ready" : "Served";
+  return (
+    <article className="dash-ticket">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate font-heading text-lg font-bold leading-6 tracking-tight">
+            {o.tableLabel}
+          </p>
+          <p className="mt-0.5 text-[13px] text-slate">{when(o.createdAt)}</p>
+        </div>
+        <span className="money shrink-0 text-sm font-semibold">{money(o.total, currency)}</span>
       </div>
-    </div>
+      <ul className="mt-3 grid gap-1 text-[15px] leading-[22px]">
+        {o.lines.map((l, i) => (
+          <li key={i} className="flex gap-2">
+            <span className="w-6 shrink-0 font-mono text-[13px] leading-[22px] text-slate">
+              {l.qty}×
+            </span>
+            <span className="min-w-0 break-words">{l.name}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Badge tone={payTone(o.paymentStatus)} dot>
+          {payName(o.paymentStatus)}
+        </Badge>
+        {view === "list" ? (
+          <Badge tone={colTone[o.status as Col]}>{colName[o.status as Col]}</Badge>
+        ) : null}
+      </div>
+      {next || (o.paymentStatus !== "paid" && role !== "kitchen") ? (
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {next ? (
+            <Button
+              size="sm"
+              variant={next === "served" ? "dark" : "primary"}
+              loading={busy === o.id + next}
+              onClick={() => move(o, next)}
+              className={o.paymentStatus === "paid" || role === "kitchen" ? "col-span-2" : ""}
+            >
+              {nextLabel}
+            </Button>
+          ) : null}
+          {o.paymentStatus !== "paid" && role !== "kitchen" ? (
+            <Button
+              size="sm"
+              variant="soft"
+              loading={busy === o.id + "paid"}
+              onClick={() => paid(o)}
+              className={next ? "" : "col-span-2"}
+            >
+              Mark paid
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </article>
   );
 }

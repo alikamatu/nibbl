@@ -1,79 +1,278 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { staffApi, useCurrency } from "@/components/dash/Shell";
+import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Segmented,
+  Sheet,
+  SkeletonRows,
+  Switch,
+  useToast,
+} from "@/components/ui";
+import { IconPlus, IconTicket } from "@/components/ui/icons";
 import { money } from "@/lib/format";
 
-type Coupon = { id: string; name: string; kind: string; value: number; minSpend: number; quietOnly: boolean; active: boolean };
-type Code = { id: string; code: string; offer: string; status: string; terms: string; guestProfileId?: string };
+type Coupon = {
+  id: string;
+  name: string;
+  kind: string;
+  value: number;
+  minSpend: number;
+  quietOnly: boolean;
+  active: boolean;
+};
+type Code = {
+  id: string;
+  code: string;
+  offer: string;
+  status: string;
+  terms: string;
+  guestProfileId?: string;
+};
+
+const blank = {
+  name: "",
+  kind: "percent" as "percent" | "fixed",
+  value: "15",
+  minSpend: "",
+  quietOnly: true,
+};
 
 export default function CouponsPage() {
-  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const toast = useToast();
+  const currency = useCurrency();
+  const [coupons, setCoupons] = useState<Coupon[] | null>(null);
   const [codes, setCodes] = useState<Code[]>([]);
   const [quiet, setQuiet] = useState("");
-  const [form, setForm] = useState({ name: "Quiet afternoon", kind: "percent", value: 15, minSpend: 1000, quietOnly: true });
-  const [err, setErr] = useState("");
-  const currency = useCurrency();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(blank);
+  const [errs, setErrs] = useState<{ name?: string; value?: string; minSpend?: string }>({});
+  const [busy, setBusy] = useState("");
 
   async function load() {
-    const [c, codes] = await Promise.all([staffApi<Coupon[]>("/api/coupons"), staffApi<Code[]>("/api/coupon-codes")]);
-    setCoupons(c); setCodes(codes);
+    const [c, k] = await Promise.all([
+      staffApi<Coupon[]>("/api/coupons"),
+      staffApi<Code[]>("/api/coupon-codes"),
+    ]);
+    setCoupons(c);
+    setCodes(k);
   }
-  useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
+  useEffect(() => {
+    load().catch((e) => {
+      setCoupons([]);
+      toast.error(errText(e));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
-    setErr("");
+    const value = Number(form.value.replace(",", "."));
+    const min = form.minSpend ? Number(form.minSpend.replace(",", ".")) : 0;
+    const next: typeof errs = {};
+    if (!form.name.trim()) next.name = "Name the offer, like Quiet afternoon.";
+    if (!Number.isFinite(value) || value <= 0) next.value = "Enter an amount above zero.";
+    else if (form.kind === "percent" && value > 100) next.value = "A percentage can't be over 100.";
+    if (!Number.isFinite(min) || min < 0) next.minSpend = "Enter a minimum, or leave it empty.";
+    setErrs(next);
+    if (Object.keys(next).length) return;
+    setBusy("create");
     try {
-      await staffApi("/api/coupons", { method: "POST", body: JSON.stringify({ ...form, oneTime: true, active: true }) });
+      await staffApi("/api/coupons", {
+        method: "POST",
+        body: JSON.stringify({
+          name: form.name.trim(),
+          kind: form.kind,
+          // Percentages are whole numbers; fixed amounts and minimums are in minor units.
+          value: form.kind === "percent" ? Math.round(value) : Math.round(value * 100),
+          minSpend: Math.round(min * 100),
+          quietOnly: form.quietOnly,
+          oneTime: true,
+          active: true,
+        }),
+      });
       await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : ""); }
+      setOpen(false);
+      toast.success(`${form.name.trim()} is ready to issue.`);
+    } catch (e) {
+      setErrs({ name: errText(e) });
+    } finally {
+      setBusy("");
+    }
   }
+
   async function detect() {
+    setBusy("detect");
     try {
-      const win = await staffApi<{ label?: string; weekday: number; startMin: number; endMin: number }>("/api/quiet-hours/detect", { method: "POST", body: "{}" });
-      setQuiet(win.label || `Weekday ${win.weekday}, ${win.startMin}–${win.endMin}`);
-    } catch (e) { setErr(e instanceof Error ? e.message : ""); }
+      const win = await staffApi<{
+        label?: string;
+        weekday: number;
+        startMin: number;
+        endMin: number;
+      }>("/api/quiet-hours/detect", { method: "POST", body: "{}" });
+      const label = win.label || `Weekday ${win.weekday}, ${win.startMin}–${win.endMin}`;
+      setQuiet(label);
+      toast.info(`Your quietest stretch: ${label}.`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
   }
 
   return (
-    <div>
-      <h1 className="font-heading text-4xl font-extrabold">Coupons</h1>
-      <p className="text-slate">Percentage or a fixed amount, with an expiry, a minimum and one use.</p>
-      {err && <p className="mt-2 text-alert">{err}</p>}
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button className="btn btn-dark" onClick={detect}>Spot quiet hours</button>
-        {quiet && <span className="rounded-md bg-lime px-3 py-1 text-sm text-midnight">{quiet}</span>}
-      </div>
-      <form onSubmit={create} className="card mt-4 grid gap-3 p-4 md:grid-cols-2">
-        <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-          <option value="percent">Percentage</option>
-          <option value="fixed">Fixed amount</option>
-        </select>
-        <input type="number" value={form.value} onChange={(e) => setForm({ ...form, value: Number(e.target.value) })} />
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="w-auto" checked={form.quietOnly} onChange={(e) => setForm({ ...form, quietOnly: e.target.checked })} /> Quiet hours only</label>
-        <button className="btn btn-primary md:col-span-2">Create coupon</button>
-      </form>
-      <h2 className="mt-8 font-heading text-2xl font-bold">Offers</h2>
-      {coupons.length === 0 ? (
-        <p className="card mt-3 p-4 text-slate">No offers yet. Use the form above to create one, then issue it when a guest comes back.</p>
+    <>
+      <PageHeader
+        title="Coupons"
+        description="A percentage or a fixed amount, with a minimum spend and one use per guest."
+        actions={
+          <>
+            <Button variant="white" loading={busy === "detect"} onClick={detect}>
+              Spot quiet hours
+            </Button>
+            <Button
+              leading={<IconPlus size={18} />}
+              onClick={() => {
+                setForm(blank);
+                setErrs({});
+                setOpen(true);
+              }}
+            >
+              New offer
+            </Button>
+          </>
+        }
+      />
+      {quiet ? (
+        <div className="u-enter mb-6 flex flex-wrap items-center gap-3 rounded-[24px] bg-lime px-5 py-4 text-midnight">
+          <span className="label">Quiet hours</span>
+          <span className="font-semibold">{quiet}</span>
+        </div>
+      ) : null}
+
+      <h2 className="dash-section-title mb-3">Offers</h2>
+      {coupons === null ? (
+        <SkeletonRows rows={2} />
+      ) : coupons.length === 0 ? (
+        <EmptyState icon={<IconTicket size={26} />} title="No offers yet">
+          Create one, then it&apos;s issued to guests when they come back.
+        </EmptyState>
       ) : (
-        <ul className="mt-3 space-y-2">{coupons.map((c) => (
-          <li key={c.id} className="card p-3">{c.name} · {c.kind === "percent" ? `${c.value}%` : money(c.value, currency)}{c.minSpend ? ` · min ${money(c.minSpend, currency)}` : ""}{c.quietOnly ? " · quiet hours" : ""}{c.active ? "" : " · paused"}</li>
-        ))}</ul>
+        <ul className="u-surface dash-list overflow-hidden">
+          {coupons.map((c) => (
+            <li key={c.id} className="dash-row">
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-scan font-heading text-[15px] font-bold text-white">
+                {c.kind === "percent" ? `${c.value}%` : <IconTicket size={20} />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{c.name}</p>
+                <p className="text-[13px] text-slate">
+                  {c.kind === "percent" ? `${c.value}% off` : `${money(c.value, currency)} off`}
+                  {c.minSpend ? ` · min ${money(c.minSpend, currency)}` : ""}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
+                {c.quietOnly ? <Badge tone="lime">Quiet hours</Badge> : null}
+                {c.active ? null : <Badge>Paused</Badge>}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-      <h2 className="mt-8 font-heading text-2xl font-bold">Issued codes</h2>
-      <ul className="mt-3 grid gap-3 md:grid-cols-2">
-        {codes.map((c) => (
-          <li key={c.id} className="rounded-xl bg-scan p-4 text-white">
-            <p className="text-sm">A little something for next time</p>
-            <p className="font-heading text-3xl font-extrabold">{c.offer}</p>
-            <p className="mt-2 font-mono">{c.code}</p>
-            <p className="text-sm text-white/80">{c.terms} · {c.status}</p>
-          </li>
-        ))}
-      </ul>
-    </div>
+
+      <h2 className="dash-section-title mb-3 mt-10">Issued codes</h2>
+      {codes.length === 0 ? (
+        <p className="text-[15px] text-slate">Codes appear here once guests claim an offer.</p>
+      ) : (
+        <ul className="u-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {codes.map((c) => (
+            <li
+              key={c.id}
+              className="relative overflow-hidden rounded-[24px] bg-scan p-5 text-white"
+            >
+              <p className="text-[13px] text-white/75">A little something for next time</p>
+              <p className="mt-1 font-heading text-[28px] font-bold leading-tight tracking-tight">
+                {c.offer}
+              </p>
+              <p className="mt-4 inline-block rounded-xl bg-white/15 px-3 py-1.5 font-mono text-[15px] tracking-wider">
+                {c.code}
+              </p>
+              <p className="mt-3 text-[13px] text-white/75">
+                {c.terms} · <span className="capitalize">{c.status}</span>
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Sheet open={open} onClose={() => setOpen(false)} title="New offer">
+        <form onSubmit={create} className="grid gap-5" noValidate>
+          <Field label="Name" error={errs.name} hint="Only staff see this.">
+            <Input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="Quiet afternoon"
+              maxLength={60}
+              data-autofocus
+            />
+          </Field>
+          <div className="grid gap-2">
+            <p className="u-label">Discount</p>
+            <Segmented
+              label="Discount type"
+              value={form.kind}
+              onChange={(kind) => setForm({ ...form, kind })}
+              options={[
+                { value: "percent", label: "Percentage" },
+                { value: "fixed", label: "Fixed amount" },
+              ]}
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label={form.kind === "percent" ? "Percent off" : "Amount off"}
+              error={errs.value}
+            >
+              <Input
+                inputMode="decimal"
+                prefix={form.kind === "percent" ? "%" : currency}
+                value={form.value}
+                onChange={(e) =>
+                  setForm({ ...form, value: e.target.value.replace(/[^\d.,]/g, "") })
+                }
+                maxLength={8}
+              />
+            </Field>
+            <Field label="Minimum spend" optional error={errs.minSpend}>
+              <Input
+                inputMode="decimal"
+                prefix={currency}
+                value={form.minSpend}
+                onChange={(e) =>
+                  setForm({ ...form, minSpend: e.target.value.replace(/[^\d.,]/g, "") })
+                }
+                placeholder="0.00"
+                maxLength={10}
+              />
+            </Field>
+          </div>
+          <Switch
+            card
+            label="Quiet hours only"
+            description="Only works in your slowest hours, to fill empty tables."
+            checked={form.quietOnly}
+            onChange={(quietOnly) => setForm({ ...form, quietOnly })}
+          />
+          <Button type="submit" size="lg" block loading={busy === "create"}>
+            Create offer
+          </Button>
+        </form>
+      </Sheet>
+    </>
   );
 }

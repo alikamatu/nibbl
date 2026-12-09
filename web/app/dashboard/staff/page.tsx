@@ -1,34 +1,171 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { staffApi } from "@/components/dash/Shell";
+import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  PasswordInput,
+  RadioGroup,
+  Sheet,
+  SkeletonRows,
+  useToast,
+} from "@/components/ui";
+import { IconPlus, IconStaff } from "@/components/ui/icons";
 
-type Staff = { id: string; name: string; email: string; role: string; active: boolean };
+type Role = "owner" | "manager" | "waiter" | "kitchen";
+type Staff = { id: string; name: string; email: string; role: Role; active: boolean };
+
+const roles: { value: Role; label: string; description: string }[] = [
+  { value: "waiter", label: "Waiter", description: "Orders, calls, tables and receipts" },
+  { value: "kitchen", label: "Kitchen", description: "The order board only" },
+  {
+    value: "manager",
+    label: "Manager",
+    description: "Everything except branches, staff and settings",
+  },
+  { value: "owner", label: "Owner", description: "Full access, including staff and settings" },
+];
+const roleTone = { owner: "dark", manager: "blue", waiter: "neutral", kitchen: "amber" } as const;
+
+const blank = { name: "", email: "", password: "", role: "waiter" as Role };
+
 export default function StaffPage() {
-  const [rows, setRows] = useState<Staff[]>([]);
-  const [form, setForm] = useState({ name: "", email: "", password: "nibbl-demo", role: "waiter" });
-  const [err, setErr] = useState("");
-  async function load() { setRows(await staffApi("/api/staff")); }
-  useEffect(() => { load().catch((e) => setErr(e.message)); }, []);
+  const toast = useToast();
+  const [rows, setRows] = useState<Staff[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(blank);
+  const [errs, setErrs] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setRows(await staffApi<Staff[]>("/api/staff"));
+  }
+  useEffect(() => {
+    load().catch((e) => {
+      setRows([]);
+      toast.error(errText(e));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    try { await staffApi("/api/staff", { method: "POST", body: JSON.stringify(form) }); setForm({ ...form, name: "", email: "" }); await load(); }
-    catch (e) { setErr(e instanceof Error ? e.message : ""); }
+    const next: typeof errs = {};
+    if (!form.name.trim()) next.name = "Enter their name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = "Enter a valid email.";
+    if (form.password.length < 8) next.password = "Use at least 8 characters.";
+    setErrs(next);
+    if (Object.keys(next).length) return;
+    setBusy(true);
+    try {
+      await staffApi("/api/staff", {
+        method: "POST",
+        body: JSON.stringify({ ...form, name: form.name.trim(), email: form.email.trim() }),
+      });
+      await load();
+      toast.success(`${form.name.trim()} can sign in now.`);
+      setOpen(false);
+    } catch (e) {
+      setErrs({ email: errText(e) });
+    } finally {
+      setBusy(false);
+    }
   }
+
   return (
-    <div>
-      <h1 className="font-heading text-4xl font-extrabold">Staff</h1>
-      <p className="text-slate">Owner, manager, waiter and kitchen each see their own view.</p>
-      {err && <p className="text-alert">{err}</p>}
-      <ul className="mt-4 space-y-2">{rows.map((s) => <li key={s.id} className="card p-3">{s.name} · {s.email} · <span className="label">{s.role}</span></li>)}</ul>
-      <form onSubmit={add} className="card mt-4 grid gap-2 p-4">
-        <input placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-          <option value="manager">Manager</option><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option><option value="owner">Owner</option>
-        </select>
-        <button className="btn btn-primary">Add staff</button>
-      </form>
-    </div>
+    <>
+      <PageHeader
+        title="Staff"
+        description="Owner, manager, waiter and kitchen each see only what they need."
+        actions={
+          <Button
+            leading={<IconPlus size={18} />}
+            onClick={() => {
+              setForm(blank);
+              setErrs({});
+              setOpen(true);
+            }}
+          >
+            Add staff
+          </Button>
+        }
+      />
+      {rows === null ? (
+        <SkeletonRows rows={4} height={72} />
+      ) : rows.length === 0 ? (
+        <EmptyState icon={<IconStaff size={26} />} title="Just you so far" />
+      ) : (
+        <ul className="u-surface dash-list overflow-hidden">
+          {rows.map((s) => (
+            <li key={s.id} className="dash-row">
+              <span className="dash-avatar dash-avatar-sm" aria-hidden="true">
+                {(s.name || "?").charAt(0).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{s.name}</p>
+                <p className="truncate text-[13px] text-slate">{s.email}</p>
+              </div>
+              {s.active === false ? <Badge>Inactive</Badge> : null}
+              <Badge tone={roleTone[s.role] || "neutral"}>
+                <span className="capitalize">{s.role}</span>
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Add a team member"
+        description="Share the password with them in person. They can change it with Forgot password."
+      >
+        <form onSubmit={add} className="grid gap-5" noValidate>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Name" error={errs.name}>
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                autoComplete="off"
+                maxLength={60}
+                data-autofocus
+              />
+            </Field>
+            <Field label="Email" error={errs.email}>
+              <Input
+                type="email"
+                inputMode="email"
+                autoCapitalize="none"
+                autoComplete="off"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label="Temporary password" error={errs.password} hint="At least 8 characters.">
+            <PasswordInput
+              autoComplete="new-password"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              maxLength={72}
+            />
+          </Field>
+          <RadioGroup
+            legend="Role"
+            value={form.role}
+            onChange={(role) => setForm({ ...form, role })}
+            options={roles}
+            columns={2}
+          />
+          <Button type="submit" size="lg" block loading={busy}>
+            Add to team
+          </Button>
+        </form>
+      </Sheet>
+    </>
   );
 }

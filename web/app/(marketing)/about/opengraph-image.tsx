@@ -6,5 +6,10 @@ export const size = ogSize;
 export const contentType = ogContentType;
 
 export default function Image() {
-  return renderOg({ eyebrow: "About", title: "We build for the second visit.", subtitle: "No app for guests, one live board for the team, and a relationship that grows with every order." });
+  return renderOg({
+    eyebrow: "About",
+    title: "We build for the second visit.",
+    subtitle:
+      "No app for guests, one live board for the team, and a relationship that grows with every order.",
+  });
 }

@@ -1,33 +1,93 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
-import { Logo } from "@/components/Logo";
+import { Mark } from "@/components/home/Visuals";
+import { Alert, Button, Input, Sheet, useToast } from "@/components/ui";
+import { IconBell, IconCheck, IconChevronRight, IconPlus } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
 import { money } from "@/lib/format";
+import "./guest.css";
 
-export type Line = { id: string; itemId: string; name: string; qty: number; unitPrice: number; lineTotal: number; modifiers: { name: string; price: number; groupId?: string; optionId?: string }[] };
-export type Item = { id: string; categoryId: string; name: string; description: string; price: number; photoUrl: string; soldOut: boolean; modifiers: { id: string; name: string; required: boolean; max: number; options: { id: string; name: string; price: number }[] }[] };
+export type Line = {
+  id: string;
+  itemId: string;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  lineTotal: number;
+  modifiers: { name: string; price: number; groupId?: string; optionId?: string }[];
+};
+export type Item = {
+  id: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  price: number;
+  photoUrl: string;
+  soldOut: boolean;
+  modifiers: {
+    id: string;
+    name: string;
+    required: boolean;
+    max: number;
+    options: { id: string; name: string; price: number }[];
+  }[];
+};
 export type MenuData = {
-  restaurant: { id: string; name: string; address: string; currency?: string; googleReviewUrl?: string; serviceChargeBps: number; taxBps: number; taxLabel: string; welcomePercent: number };
+  restaurant: {
+    id: string;
+    name: string;
+    address: string;
+    currency?: string;
+    googleReviewUrl?: string;
+    serviceChargeBps: number;
+    taxBps: number;
+    taxLabel: string;
+    welcomePercent: number;
+  };
   table: { id: string; label: string; token: string };
   categories: { id: string; name: string }[];
   items: Item[];
   cart: { lines: Line[] };
-  guest?: { id: string; name: string; streak: number; streakGoal: number; streakUnlocked: boolean; usual: Line[]; coupons: { code: string; offer: string; terms: string }[] } | null;
+  guest?: {
+    id: string;
+    name: string;
+    streak: number;
+    streakGoal: number;
+    streakUnlocked: boolean;
+    usual: Line[];
+    coupons: { code: string; offer: string; terms: string }[];
+  } | null;
 };
 
-type Ctx = { token: string; data: MenuData | null; error: string; reload: () => Promise<void>; guestToken: string };
-const GuestCtx = createContext<Ctx>({ token: "", data: null, error: "", reload: async () => {}, guestToken: "" });
-export function useGuest() { return useContext(GuestCtx); }
+type Ctx = {
+  token: string;
+  data: MenuData | null;
+  error: string;
+  reload: () => Promise<void>;
+  guestToken: string;
+};
+const GuestCtx = createContext<Ctx>({
+  token: "",
+  data: null,
+  error: "",
+  reload: async () => {},
+  guestToken: "",
+});
+export function useGuest() {
+  return useContext(GuestCtx);
+}
 
 export function GuestFrame({ children }: { children: React.ReactNode }) {
   const params = useParams<{ token: string }>();
+  const path = usePathname();
   const token = params.token;
   const [data, setData] = useState<MenuData | null>(null);
   const [error, setError] = useState("");
   const [guestToken, setGuestToken] = useState("");
+  const [scrolled, setScrolled] = useState(false);
 
   async function reload() {
     const saved = loadGuest(token);
@@ -42,62 +102,164 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
     }
   }
 
-  useEffect(() => { void reload(); const t = setInterval(() => void reload(), 4000); return () => clearInterval(t); }, [token]);
+  useEffect(() => {
+    void reload();
+    const t = setInterval(() => void reload(), 4000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.documentElement.style.setProperty("--toast-offset", "84px");
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      document.documentElement.style.removeProperty("--toast-offset");
+    };
+  }, []);
 
   const count = data?.cart.lines.reduce((n, l) => n + l.qty, 0) || 0;
+  const onCart = path.endsWith("/cart");
+  // The item page has its own add-to-order bar in the same spot.
+  const onItem = path.includes("/item/");
 
   return (
     <GuestCtx.Provider value={{ token, data, error, reload, guestToken }}>
-      <div className="min-h-screen bg-paper">
-        <div className="relative mx-auto min-h-screen w-full max-w-[440px] bg-white">
-          <header className="flex items-center justify-between px-5 pb-2 pt-5">
-            <Logo className="h-7 w-auto" />
-            <span className="label text-slate">{data?.table.label || "Table"}</span>
+      <div className="guest">
+        <div className="guest-col">
+          <header className="guest-top" data-scrolled={scrolled || undefined}>
+            <Link href={`/t/${token}`} className="flex min-w-0 items-center gap-2.5">
+              <Mark className="h-7 w-7 shrink-0" />
+              <span className="truncate text-[15px] font-semibold">
+                {data?.restaurant.name || "Nibbl"}
+              </span>
+            </Link>
+            <span
+              className="u-badge !h-8 !px-3 !text-[13px]"
+              aria-label={`Table ${data?.table.label || ""}`}
+            >
+              {data?.table.label || "Table"}
+            </span>
           </header>
-          <div className="px-5 pb-28">{children}</div>
-          <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-[440px] -translate-x-1/2 border-t border-mist bg-white p-3">
-            <div className="grid grid-cols-2 gap-2">
-              <CallButton token={token} />
-              <Link href={`/t/${token}/cart`} className="btn btn-primary">Order{count ? ` · ${count}` : ""}</Link>
+          <main id="main" className="guest-main">
+            <div key={path} className="u-enter">
+              {children}
             </div>
-          </div>
+          </main>
+          <nav className="guest-bar" aria-label="Table actions" hidden={onItem}>
+            <CallButton token={token} />
+            {onCart ? (
+              <Link href={`/t/${token}`} className="u-btn u-btn-dark u-btn-lg flex-[1.4]">
+                <span>Back to menu</span>
+              </Link>
+            ) : (
+              <Link href={`/t/${token}/cart`} className="u-btn u-btn-primary u-btn-lg flex-[1.4]">
+                <span>{count ? "View order" : "Order"}</span>
+                {count ? (
+                  <span key={count} className="guest-count u-bump" aria-label={`${count} items`}>
+                    {count}
+                  </span>
+                ) : null}
+              </Link>
+            )}
+          </nav>
         </div>
       </div>
     </GuestCtx.Provider>
   );
 }
 
+const reasons = [
+  { id: "water", label: "Water", hint: "A jug for the table" },
+  { id: "bill", label: "The bill", hint: "Ready to pay" },
+  { id: "help", label: "A hand", hint: "Anything else" },
+];
+
 function CallButton({ token }: { token: string }) {
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
   async function send(reason: string) {
+    setBusy(reason);
+    setErr("");
     try {
-      const res = await api<{ message: string }>(`/api/t/${token}/calls`, { method: "POST", body: JSON.stringify({ reason }) });
-      setMsg(res.message);
+      const res = await api<{ message: string }>(`/api/t/${token}/calls`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      });
+      setMsg(res.message || "Someone's on the way.");
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "That didn't go through. Please try again, or tap to call a waiter.");
+      setErr(
+        e instanceof Error
+          ? e.message
+          : "That didn't go through. Please try again, or wave to a waiter."
+      );
+    } finally {
+      setBusy("");
     }
   }
   return (
     <>
-      <button className="btn btn-ghost" onClick={() => { setOpen(true); setMsg(""); }}>Call waiter</button>
-      {open && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-midnight/40 p-4" onClick={() => setOpen(false)}>
-          <div className="w-full max-w-[440px] rounded-xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
-            {msg ? <p className="text-lg">{msg}</p> : (
-              <>
-                <h2 className="font-heading text-2xl font-extrabold">What do you need?</h2>
-                <div className="mt-4 grid gap-2">
-                  {[["water", "Water"], ["bill", "Bill"], ["help", "Help"]].map(([id, label]) => (
-                    <button key={id} className="btn btn-ghost" onClick={() => send(id)}>{label}</button>
-                  ))}
-                </div>
-              </>
-            )}
-            <button className="btn btn-primary mt-4 w-full" onClick={() => setOpen(false)}>Done</button>
+      <Button
+        variant="soft"
+        size="lg"
+        className="flex-1"
+        leading={<IconBell size={20} />}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+          setMsg("");
+          setErr("");
+        }}
+      >
+        Call
+      </Button>
+      <Sheet
+        open={open}
+        onClose={() => setOpen(false)}
+        title={msg ? undefined : "What do you need?"}
+        srTitle="Call a waiter"
+        description={msg ? undefined : "A waiter gets it on their screen straight away."}
+        variant="sheet"
+      >
+        {msg ? (
+          <div className="grid justify-items-center gap-4 pb-2 pt-4 text-center" role="status">
+            <span className="u-check-badge">
+              <IconCheck size={30} strokeWidth={2.4} />
+            </span>
+            <p className="font-heading text-[24px] font-bold leading-tight tracking-tight">{msg}</p>
+            <Button variant="dark" size="lg" block onClick={() => setOpen(false)} data-autofocus>
+              Done
+            </Button>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="grid gap-2.5 pb-2">
+            {err ? <Alert tone="error">{err}</Alert> : null}
+            {reasons.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                className="u-choice u-card-choice text-left"
+                disabled={!!busy}
+                onClick={() => send(r.id)}
+              >
+                <span className="u-choice-text">
+                  <span className="font-semibold">{r.label}</span>
+                  <span className="u-choice-desc">{r.hint}</span>
+                </span>
+                {busy === r.id ? (
+                  <span className="u-spinner text-scan" aria-hidden="true" />
+                ) : (
+                  <IconChevronRight size={18} className="text-slate" />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </Sheet>
     </>
   );
 }
@@ -106,62 +268,111 @@ export function Welcome() {
   const { data, token, reload } = useGuest();
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
   if (!data) return null;
   const guest = data.guest;
   async function recognise(e: React.FormEvent) {
     e.preventDefault();
+    if (!phone.trim()) return;
     setBusy(true);
+    setNote("");
     try {
-      const res = await api<{ known: boolean; token?: string; guest?: { name: string } }>(`/api/t/${token}/recognise`, { method: "POST", body: JSON.stringify({ phone }) });
+      const res = await api<{ known: boolean; token?: string; guest?: { name: string } }>(
+        `/api/t/${token}/recognise`,
+        { method: "POST", body: JSON.stringify({ phone }) }
+      );
       if (res.known && res.token) {
         saveGuest(token, res.token, res.guest?.name || "");
         await reload();
+      } else {
+        setNote("We don't know that number yet. Claim a coupon after you pay and we will.");
       }
-    } finally { setBusy(false); }
+    } catch {
+      setNote("That didn't go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
   if (guest?.name) {
     return (
       <div className="pt-2">
-        <p className="text-sm text-slate">{data.restaurant.name}</p>
-        <h1 className="font-heading text-4xl font-extrabold leading-tight tracking-tight">Welcome back, {guest.name}.</h1>
-        <p className="mt-1 text-lg">The usual?</p>
-        {guest.streakUnlocked && <p className="mt-2 inline-block rounded-md bg-lime px-2 py-1 text-sm text-midnight">A bigger thank-you is saved for you.</p>}
+        <p className="label text-scan">Welcome back</p>
+        <h1 className="guest-title mt-2">Hello again, {guest.name}.</h1>
+        <p className="mt-2 text-[17px] text-slate">The usual?</p>
+        {guest.streakUnlocked ? (
+          <p className="mt-3 inline-flex rounded-full bg-lime px-3 py-1.5 text-sm font-semibold text-midnight">
+            A bigger thank-you is saved for you.
+          </p>
+        ) : null}
       </div>
     );
   }
   return (
     <div className="pt-2">
-      <p className="text-sm text-slate">{data.restaurant.name}</p>
-      <h1 className="font-heading text-4xl font-extrabold leading-tight tracking-tight">Welcome to {data.restaurant.name}.</h1>
-      <p className="mt-1">Here&apos;s the menu.</p>
-      <form onSubmit={recognise} className="mt-4 flex gap-2">
-        <input aria-label="Phone number" placeholder="Been here before? Your number" value={phone} onChange={(e) => setPhone(e.target.value)} />
-        <button className="btn btn-ghost shrink-0" disabled={busy}>Find me</button>
+      <p className="label text-scan">{data.table.label}</p>
+      <h1 className="guest-title mt-2">Welcome to {data.restaurant.name}.</h1>
+      <form onSubmit={recognise} className="mt-5 flex gap-2">
+        <Input
+          aria-label="Your phone number"
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          placeholder="Been before? Your number"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          wrapClassName="flex-1"
+          soft
+        />
+        <Button type="submit" variant="dark" loading={busy} disabled={!phone.trim()}>
+          Find me
+        </Button>
       </form>
+      {note ? (
+        <p className="u-hint mt-2" role="status">
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }
 
 export function UsualCard() {
   const { data, token, reload, guestToken } = useGuest();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const usual = data?.guest?.usual || [];
   if (!usual.length) return null;
   const total = usual.reduce((n, l) => n + l.lineTotal, 0);
   async function add() {
-    await api(`/api/t/${token}/cart/usual`, { method: "POST", token: guestToken, body: "{}" });
-    await reload();
+    setBusy(true);
+    try {
+      await api(`/api/t/${token}/cart/usual`, { method: "POST", token: guestToken, body: "{}" });
+      await reload();
+      toast.success("Your usual is in the order.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "That didn't go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
-    <section className="card mt-5 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="label text-slate">The usual</p>
-          <ul className="mt-2 space-y-1">
-            {usual.map((l) => <li key={l.id}>{l.qty > 1 ? `${l.qty} × ` : ""}{l.name}</li>)}
-          </ul>
-          <p className="money mt-2 text-sm">{money(total, data?.restaurant.currency)}</p>
-        </div>
-        <button className="btn btn-primary !px-4" onClick={add}>Add</button>
+    <section className="mt-6 overflow-hidden rounded-[28px] bg-midnight p-5 text-white">
+      <p className="label text-lime">The usual</p>
+      <ul className="mt-3 grid gap-1 text-[16px]">
+        {usual.map((l) => (
+          <li key={l.id} className="flex gap-2">
+            <span className="w-6 shrink-0 font-mono text-[13px] leading-6 text-white/60">
+              {l.qty}×
+            </span>
+            <span className="min-w-0">{l.name}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <span className="money text-[15px]">{money(total, data?.restaurant.currency)}</span>
+        <Button variant="lime" loading={busy} onClick={add} leading={<IconPlus size={18} />}>
+          Add to order
+        </Button>
       </div>
     </section>
   );

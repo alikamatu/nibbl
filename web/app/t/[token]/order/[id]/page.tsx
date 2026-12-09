@@ -1,20 +1,52 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useGuest } from "@/components/guest/GuestFrame";
+import {
+  Alert,
+  Badge,
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  LinkButton,
+  Skeleton,
+  Stepper,
+  Textarea,
+  useToast,
+} from "@/components/ui";
+import { IconCheck, IconExternal, IconReceipt, IconStar } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
 import { money } from "@/lib/format";
 
 type OrderView = {
-  order: { id: string; status: string; paymentStatus: string; subtotal: number; discount: number; couponLabel?: string; serviceCharge: number; tax: number; total: number; lines: { id: string; name: string; qty: number; lineTotal: number; modifiers: { name: string }[] }[]; splits: { id: string; label: string; amount: number; status: string }[] };
+  order: {
+    id: string;
+    status: string;
+    paymentStatus: string;
+    subtotal: number;
+    discount: number;
+    couponLabel?: string;
+    serviceCharge: number;
+    tax: number;
+    total: number;
+    lines: {
+      id: string;
+      name: string;
+      qty: number;
+      lineTotal: number;
+      modifiers: { name: string }[];
+    }[];
+    splits: { id: string; label: string; amount: number; status: string }[];
+  };
   receipt?: { number: string; couponCode?: string; couponOffer?: string; total: number } | null;
 };
 
 export default function OrderPage() {
   const { token, id } = useParams<{ token: string; id: string }>();
   const { data } = useGuest();
+  const toast = useToast();
   const [view, setView] = useState<OrderView | null>(null);
   const [err, setErr] = useState("");
   const [people, setPeople] = useState(2);
@@ -26,20 +58,32 @@ export default function OrderPage() {
   const [claimed, setClaimed] = useState("");
   const [stars, setStars] = useState(0);
   const [note, setNote] = useState("");
-  const [feedback, setFeedback] = useState<{ message: string; googleReviewUrl?: string } | null>(null);
+  const [busy, setBusy] = useState("");
+  const [feedback, setFeedback] = useState<{ message: string; googleReviewUrl?: string } | null>(
+    null
+  );
 
   async function load() {
     const v = await api<OrderView>(`/api/t/${token}/orders/${id}`);
     setView(v);
   }
-  useEffect(() => { void load().catch((e) => setErr(e.message)); }, [id]);
+  useEffect(() => {
+    void load().catch((e) => setErr(e.message));
+    // Reload only when the order changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   async function pay(method: string, splitId = "") {
     setErr("");
+    setBusy(splitId || (method === "pay_later" ? "later" : "pay"));
     try {
-      const res = await api<{ authorizationUrl?: string; order: { paymentStatus: string } }>(`/api/t/${token}/orders/${id}/pay`, {
-        method: "POST", body: JSON.stringify({ method, channel: "card", splitId }),
-      });
+      const res = await api<{ authorizationUrl?: string; order: { paymentStatus: string } }>(
+        `/api/t/${token}/orders/${id}/pay`,
+        {
+          method: "POST",
+          body: JSON.stringify({ method, channel: "card", splitId }),
+        }
+      );
       if (res.authorizationUrl) {
         const url = new URL(res.authorizationUrl);
         url.searchParams.set("token", token);
@@ -49,118 +93,372 @@ export default function OrderPage() {
       }
       await load();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Your payment didn't go through. Try another way to pay, or pay later.");
+      setErr(
+        e instanceof Error
+          ? e.message
+          : "Your payment didn't go through. Try another way to pay, or pay later."
+      );
+    } finally {
+      setBusy("");
     }
   }
 
   async function split() {
-    await api(`/api/t/${token}/orders/${id}/split`, { method: "POST", body: JSON.stringify({ people }) });
-    await load();
+    setBusy("split");
+    setErr("");
+    try {
+      await api(`/api/t/${token}/orders/${id}/split`, {
+        method: "POST",
+        body: JSON.stringify({ people }),
+      });
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "That didn't go through. Please try again.");
+    } finally {
+      setBusy("");
+    }
   }
 
   async function claim(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
+    if (!phone.trim() && !email.trim()) {
+      setErr("Add a phone number or email to claim your coupon.");
+      return;
+    }
+    setBusy("claim");
     try {
       if (!code) {
-        const sent = await api<{ devCode?: string }>(`/api/t/${token}/otp`, { method: "POST", body: JSON.stringify({ phone, email }) });
+        const sent = await api<{ devCode?: string }>(`/api/t/${token}/otp`, {
+          method: "POST",
+          body: JSON.stringify({ phone, email }),
+        });
         if (sent.devCode) setCode(sent.devCode);
         return;
       }
-      const res = await api<{ token: string; guest?: { name: string } }>(`/api/t/${token}/otp/verify`, {
-        method: "POST", body: JSON.stringify({ phone, email, code, name, consent, orderId: id }),
-      });
+      const res = await api<{ token: string; guest?: { name: string } }>(
+        `/api/t/${token}/otp/verify`,
+        {
+          method: "POST",
+          body: JSON.stringify({ phone, email, code, name, consent, orderId: id }),
+        }
+      );
       saveGuest(token, res.token, res.guest?.name || name);
       setClaimed("You're in. Your coupon is saved for your next visit.");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "That code doesn't match. Check it and try again, or ask for a new one.");
+      setErr(
+        e instanceof Error
+          ? e.message
+          : "That code doesn't match. Check it and try again, or ask for a new one."
+      );
+    } finally {
+      setBusy("");
     }
   }
 
   async function rate() {
-    const res = await api<{ message: string; googleReviewUrl?: string }>(`/api/t/${token}/feedback`, { method: "POST", body: JSON.stringify({ orderId: id, rating: stars, comment: note }) });
-    setFeedback(res);
+    setBusy("rate");
+    try {
+      const res = await api<{ message: string; googleReviewUrl?: string }>(
+        `/api/t/${token}/feedback`,
+        { method: "POST", body: JSON.stringify({ orderId: id, rating: stars, comment: note }) }
+      );
+      setFeedback(res);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "That didn't go through. Please try again.");
+    } finally {
+      setBusy("");
+    }
   }
 
-  if (!view) return <p className="pt-6 text-slate">{err || "Opening your order…"}</p>;
+  if (!view)
+    return err ? (
+      <div className="pt-4">
+        <Alert tone="error" title="Your order didn't open">
+          {err}
+        </Alert>
+      </div>
+    ) : (
+      <div className="grid gap-3 pt-2" role="status" aria-label="Opening your order">
+        <Skeleton className="h-10 w-4/5" />
+        <Skeleton className="h-[260px] rounded-[24px]" />
+        <Skeleton className="h-14 rounded-full" />
+      </div>
+    );
+  const cur = data?.restaurant.currency;
   const o = view.order;
   const paid = o.paymentStatus === "paid";
   const later = o.paymentStatus === "pay_later";
   const known = !!loadGuest(token)?.token || !!data?.guest;
   return (
     <div>
-      <h1 className="font-heading text-3xl font-extrabold">{paid ? `Thanks for dining at ${data?.restaurant.name || "the table"}.` : later ? "Pay at the counter when you're ready." : "Pay now, or pay later at the counter."}</h1>
-      <ul className="mt-4 space-y-2">
-        {o.lines.map((l) => (
-          <li key={l.id} className="flex justify-between gap-3"><span>{l.qty} × {l.name}</span><span className="money text-sm">{money(l.lineTotal, data?.restaurant.currency)}</span></li>
-        ))}
-      </ul>
-      <div className="mt-4 space-y-1 text-sm">
-        <Row k="Subtotal" v={money(o.subtotal, data?.restaurant.currency)} />
-        {o.discount > 0 && <Row k={o.couponLabel || "Coupon"} v={`−${money(o.discount, data?.restaurant.currency)}`} blue />}
-        <Row k="Service charge" v={money(o.serviceCharge, data?.restaurant.currency)} />
-        <Row k="Tax" v={money(o.tax, data?.restaurant.currency)} />
-        <div className="flex justify-between border-t-2 border-midnight pt-2 text-xl font-extrabold"><span>Total</span><span className="money">{money(o.total, data?.restaurant.currency)}</span></div>
-      </div>
-      {err && <p className="mt-3 text-alert">{err}</p>}
-      {!paid && !later && (
-        <div className="mt-5 grid gap-2">
-          <button className="btn btn-primary" onClick={() => pay("paystack")}>Pay now</button>
-          <button className="btn btn-ghost" onClick={() => pay("pay_later")}>Pay later</button>
-          <div className="mt-2 flex items-center gap-2">
-            <input type="number" min={2} max={12} value={people} onChange={(e) => setPeople(Number(e.target.value))} className="w-20" />
-            <button className="btn btn-ghost" onClick={split}>Split the bill</button>
-          </div>
-          {o.splits?.length > 0 && o.splits.map((s) => (
-            <button key={s.id} className="btn btn-ghost" disabled={s.status === "paid"} onClick={() => pay("paystack", s.id)}>
-              {s.label} · {money(s.amount, data?.restaurant.currency)}{s.status === "paid" ? " · paid" : ""}
-            </button>
+      {paid ? (
+        <span className="u-check-badge mb-5" aria-hidden="true">
+          <IconCheck size={30} strokeWidth={2.4} />
+        </span>
+      ) : null}
+      <p className="label text-scan">
+        {paid ? "Paid" : later ? "Pay at the counter" : "Order placed"}
+      </p>
+      <h1 className="guest-title mt-2">
+        {paid
+          ? `Thanks for dining at ${data?.restaurant.name || "the table"}.`
+          : later
+            ? "Pay at the counter when you're ready."
+            : "Pay now, or pay later at the counter."}
+      </h1>
+
+      <section className="u-surface mt-6 p-5">
+        <ul className="grid gap-2.5">
+          {o.lines.map((l) => (
+            <li key={l.id} className="flex justify-between gap-3 text-[15px] leading-[22px]">
+              <span className="flex min-w-0 gap-2">
+                <span className="w-6 shrink-0 font-mono text-[13px] leading-[22px] text-slate">
+                  {l.qty}×
+                </span>
+                <span className="min-w-0">{l.name}</span>
+              </span>
+              <span className="money shrink-0 text-sm">{money(l.lineTotal, cur)}</span>
+            </li>
           ))}
+        </ul>
+        <div className="mt-4 grid gap-1.5 pt-4 text-[14px] text-slate shadow-[inset_0_1px_0_rgba(11,31,51,0.08)]">
+          <Row k="Subtotal" v={money(o.subtotal, cur)} />
+          {o.discount > 0 && (
+            <Row k={o.couponLabel || "Coupon"} v={`−${money(o.discount, cur)}`} blue />
+          )}
+          <Row k="Service charge" v={money(o.serviceCharge, cur)} />
+          <Row k="Tax" v={money(o.tax, cur)} />
+        </div>
+        <div className="guest-total mt-3">
+          <span>Total</span>
+          <span className="money">{money(o.total, cur)}</span>
+        </div>
+      </section>
+
+      {err ? (
+        <Alert tone="error" className="mt-4">
+          {err}
+        </Alert>
+      ) : null}
+
+      {!paid && !later && (
+        <div className="mt-6 grid gap-3">
+          <Button size="lg" block loading={busy === "pay"} onClick={() => pay("paystack")}>
+            Pay {money(o.total, cur)} now
+          </Button>
+          <Button
+            size="lg"
+            variant="soft"
+            block
+            loading={busy === "later"}
+            onClick={() => pay("pay_later")}
+          >
+            Pay later at the counter
+          </Button>
+
+          <section className="u-surface mt-3 p-5">
+            <h2 className="text-[17px] font-semibold">Split the bill</h2>
+            <p className="mt-1 text-[14px] text-slate">
+              Each person pays their share on their phone.
+            </p>
+            <div className="mt-4 flex items-center gap-3">
+              <Stepper
+                label="People splitting the bill"
+                value={people}
+                min={2}
+                max={12}
+                onChange={setPeople}
+              />
+              <Button variant="dark" className="flex-1" loading={busy === "split"} onClick={split}>
+                Split {people} ways
+              </Button>
+            </div>
+            {o.splits?.length > 0 ? (
+              <ul className="dash-list mt-4">
+                {o.splits.map((sp) => (
+                  <li key={sp.id} className="flex items-center gap-3 py-3">
+                    <span className="min-w-0 flex-1 truncate font-medium">{sp.label}</span>
+                    <span className="money text-sm">{money(sp.amount, cur)}</span>
+                    {sp.status === "paid" ? (
+                      <Badge tone="green" dot>
+                        Paid
+                      </Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        loading={busy === sp.id}
+                        onClick={() => pay("paystack", sp.id)}
+                      >
+                        Pay
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
         </div>
       )}
+
       {view.receipt && (
-        <div className="mt-6">
-          <Link className="btn btn-primary w-full" href={`/r/${view.receipt.number}`}>View receipt {view.receipt.number}</Link>
-        </div>
+        <LinkButton
+          href={`/r/${view.receipt.number}`}
+          variant="dark"
+          size="lg"
+          block
+          className="mt-6"
+          leading={<IconReceipt size={18} />}
+        >
+          Receipt {view.receipt.number}
+        </LinkButton>
       )}
+
       {paid && view.receipt?.couponCode && !known && !claimed && (
-        <form onSubmit={claim} className="mt-8">
-          <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-lime font-heading text-lg font-extrabold text-midnight">−{data?.restaurant.welcomePercent || 15}%</div>
-          <h2 className="mt-4 text-center font-heading text-3xl font-extrabold">A little something for next time.</h2>
-          <p className="mt-2 text-center text-slate">Add your phone number or email to claim your coupon. No password needed.</p>
-          <label className="mt-4 block"><span className="label text-slate">Phone or email</span>
-            <input className="mt-1" value={phone || email} onChange={(e) => { setPhone(e.target.value); setEmail(""); }} />
-          </label>
-          <label className="mt-3 block"><span className="label text-slate">Name, optional</span>
-            <input className="mt-1" value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          {code && <label className="mt-3 block"><span className="label text-slate">Code</span>
-            <input className="mt-1 font-mono" value={code} onChange={(e) => setCode(e.target.value)} />
-          </label>}
-          <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 w-auto" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            <span>Yes, {data?.restaurant.name} can send me offers and updates. Unsubscribe any time.</span>
-          </label>
-          <button className="btn btn-primary mt-4 w-full">{code ? "Claim my coupon" : "Send my code"}</button>
-          <button type="button" className="mt-3 w-full text-sm text-slate" onClick={() => setClaimed("No thanks, maybe next time")}>No thanks, maybe next time</button>
+        <form
+          onSubmit={claim}
+          className="mt-8 overflow-hidden rounded-[28px] bg-midnight p-6 text-white"
+          noValidate
+        >
+          <div className="grid h-16 w-16 place-items-center rounded-[22px] bg-lime font-heading text-lg font-bold text-midnight">
+            −{data?.restaurant.welcomePercent || 15}%
+          </div>
+          <h2 className="mt-5 font-heading text-[28px] font-bold leading-[1.05] tracking-tight">
+            A little something for next time.
+          </h2>
+          <p className="mt-2 text-[15px] leading-[23px] text-white/70">
+            Add your phone number or email to claim it. No password needed.
+          </p>
+          <div className="mt-5 grid gap-4 [&_.u-label]:text-white [&_.u-hint]:text-white/60 [&_.u-label-opt]:text-white/50">
+            <Field label="Phone or email">
+              <Input
+                value={phone || email}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v.includes("@")) {
+                    setEmail(v);
+                    setPhone("");
+                  } else {
+                    setPhone(v);
+                    setEmail("");
+                  }
+                }}
+                autoComplete="tel"
+                inputMode={email ? "email" : "tel"}
+                placeholder="024 000 0000"
+              />
+            </Field>
+            <Field label="Your name" optional>
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                autoComplete="given-name"
+                maxLength={40}
+              />
+            </Field>
+            {code ? (
+              <Field label="The code we sent" hint="Check your messages.">
+                <Input
+                  className="font-mono tracking-[0.3em]"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                />
+              </Field>
+            ) : null}
+            <Checkbox
+              className="[&_.u-choice-text]:text-white/85 [&_.u-box]:bg-white/10"
+              checked={consent}
+              onChange={setConsent}
+              label={`Yes, ${data?.restaurant.name || "the restaurant"} can send me offers and updates. Unsubscribe any time.`}
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="lime"
+            size="lg"
+            block
+            className="mt-6"
+            loading={busy === "claim"}
+          >
+            {code ? "Claim my coupon" : "Send my code"}
+          </Button>
+          <button
+            type="button"
+            className="mt-3 h-11 w-full rounded-full text-[14px] text-white/60 transition-colors hover:text-white"
+            onClick={() => setClaimed("No problem. Enjoy the rest of your day.")}
+          >
+            No thanks, maybe next time
+          </button>
         </form>
       )}
-      {claimed && <p className="mt-4 rounded-lg bg-lime px-3 py-2 text-midnight">{claimed}</p>}
+      {claimed ? (
+        <Alert tone="success" className="mt-6">
+          {claimed}
+        </Alert>
+      ) : null}
+
       {(paid || later) && !feedback && (
-        <div className="mt-8">
-          <h2 className="font-heading text-2xl font-extrabold">How was everything today?</h2>
-          <div className="mt-3 flex gap-2">
+        <section className="mt-10">
+          <h2 className="font-heading text-[26px] font-bold leading-tight tracking-tight">
+            How was everything today?
+          </h2>
+          <div role="radiogroup" aria-label="Your rating, 1 to 5" className="guest-stars mt-4">
             {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} className={`h-11 w-11 rounded-full border ${stars === n ? "bg-scan text-white" : "border-mist"}`} onClick={() => setStars(n)}>{n}</button>
+              <label key={n} className="guest-star" data-on={n <= stars || undefined}>
+                <input
+                  type="radio"
+                  name="rating"
+                  className="u-sr"
+                  value={n}
+                  checked={stars === n}
+                  onChange={() => setStars(n)}
+                  aria-label={`${n} out of 5`}
+                />
+                <IconStar size={26} />
+              </label>
             ))}
           </div>
-          <textarea className="mt-3" placeholder="A note, if you like" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button className="btn btn-dark mt-3" disabled={!stars} onClick={rate}>Send</button>
-        </div>
+          <div className="mt-4">
+            <Field label="A note, if you like" optional srLabel>
+              <Textarea
+                placeholder="A note, if you like"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={500}
+                height={104}
+              />
+            </Field>
+          </div>
+          <Button
+            variant="dark"
+            size="lg"
+            block
+            className="mt-4"
+            disabled={!stars}
+            loading={busy === "rate"}
+            onClick={rate}
+          >
+            Send
+          </Button>
+        </section>
       )}
       {feedback && (
-        <div className="mt-6">
-          <p>{feedback.message}</p>
-          {feedback.googleReviewUrl && <a className="mt-2 inline-block text-scan" href={feedback.googleReviewUrl}>Share a Google review</a>}
+        <div className="mt-8 grid gap-3">
+          <Alert tone="success">{feedback.message}</Alert>
+          {feedback.googleReviewUrl && (
+            <a
+              className="u-btn u-btn-white u-btn-lg u-btn-block"
+              href={feedback.googleReviewUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span>Share a Google review</span>
+              <IconExternal size={18} />
+            </a>
+          )}
         </div>
       )}
     </div>
@@ -168,5 +466,10 @@ export default function OrderPage() {
 }
 
 function Row({ k, v, blue }: { k: string; v: string; blue?: boolean }) {
-  return <div className={`flex justify-between ${blue ? "font-semibold text-scan" : ""}`}><span>{k}</span><span className="font-mono">{v}</span></div>;
+  return (
+    <div className={`flex justify-between gap-3 ${blue ? "font-semibold text-scan" : ""}`}>
+      <span className="min-w-0">{k}</span>
+      <span className="shrink-0 font-mono">{v}</span>
+    </div>
+  );
 }

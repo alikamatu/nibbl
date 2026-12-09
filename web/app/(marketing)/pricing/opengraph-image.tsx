@@ -6,5 +6,9 @@ export const size = ogSize;
 export const contentType = ogContentType;
 
 export default function Image() {
-  return renderOg({ eyebrow: "Pricing", title: "Plans that grow with your tables.", subtitle: "Starter, Growth and Pro. Menu, orders and payments on every plan." });
+  return renderOg({
+    eyebrow: "Pricing",
+    title: "Plans that grow with your tables.",
+    subtitle: "Starter, Growth and Pro. Menu, orders and payments on every plan.",
+  });
 }

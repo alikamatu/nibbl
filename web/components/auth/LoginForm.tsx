@@ -31,15 +31,29 @@ export function LoginForm() {
 
   return (
     <div className="auth-card">
-      <p data-reveal className="label text-scan">Staff sign in</p>
-      <h1 data-reveal className="auth-title" style={{ "--d": "80ms" } as React.CSSProperties}>Welcome back.</h1>
+      <p data-reveal className="label text-scan">
+        Staff sign in
+      </p>
+      <h1 data-reveal className="auth-title" style={{ "--d": "80ms" } as React.CSSProperties}>
+        Welcome back.
+      </h1>
       <p data-reveal className="auth-lead" style={{ "--d": "160ms" } as React.CSSProperties}>
         For the team at the restaurant. Guests never need a password.
       </p>
 
       <form onSubmit={submit} className="mt-8 grid gap-5" noValidate={false}>
         <FormAlert>{err}</FormAlert>
-        <Field label="Email" type="email" name="email" autoComplete="email" inputMode="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@restaurant.com" />
+        <Field
+          label="Email"
+          type="email"
+          name="email"
+          autoComplete="email"
+          inputMode="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@restaurant.com"
+        />
         <PasswordField
           label="Password"
           name="password"
@@ -47,7 +61,14 @@ export function LoginForm() {
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          aside={<Link href="/forgot-password" className="text-sm font-semibold text-scan hover:underline">Forgot password?</Link>}
+          aside={
+            <Link
+              href="/forgot-password"
+              className="text-sm font-semibold text-scan hover:underline"
+            >
+              Forgot password?
+            </Link>
+          }
         />
         <Submit busy={busy}>Sign in</Submit>
       </form>
@@ -56,11 +77,13 @@ export function LoginForm() {
         <div className="demo-box">
           <div>
             <p className="font-semibold">Trying Nibbl?</p>
-            <p className="text-sm text-slate">Sign in as the owner of the sample restaurant, Olive &amp; Oak.</p>
+            <p className="text-sm text-slate">
+              Sign in as the owner of the sample restaurant, Olive &amp; Oak.
+            </p>
           </div>
           <button
             type="button"
-            className="pill pill-light !px-4 !py-2.5 !text-sm"
+            className="u-btn u-btn-white u-btn-sm"
             onClick={() => {
               setEmail("owner@oliveandoak.test");
               setPassword("nibbl-demo");
@@ -73,7 +96,9 @@ export function LoginForm() {
 
       <p className="mt-8 text-center text-[15px] text-slate">
         New to Nibbl?{" "}
-        <Link href="/signup" className="font-semibold text-scan hover:underline">Create an account</Link>
+        <Link href="/signup" className="font-semibold text-scan hover:underline">
+          Create an account
+        </Link>
       </p>
     </div>
   );

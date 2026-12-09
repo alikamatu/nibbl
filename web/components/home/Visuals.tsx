@@ -4,7 +4,15 @@ import type { CSSProperties, ReactNode } from "react";
 export const v = (vars: Record<string, string | number>) => vars as CSSProperties;
 
 /** Words that rise out of a mask one after another. Wrap them in an element with class "split" and data-reveal="split". */
-export function Words({ text, start = 0, className = "" }: { text: string; start?: number; className?: string }) {
+export function Words({
+  text,
+  start = 0,
+  className = "",
+}: {
+  text: string;
+  start?: number;
+  className?: string;
+}) {
   const words = text.split(" ");
   return (
     <>
@@ -15,8 +23,7 @@ export function Words({ text, start = 0, className = "" }: { text: string; start
               {word}
             </span>
           </span>
-          {/* A trailing space keeps words apart for screen readers even when a <br> follows. */}
-          {" "}
+          {/* A trailing space keeps words apart for screen readers even when a <br> follows. */}{" "}
         </span>
       ))}
     </>
@@ -26,7 +33,13 @@ export function Words({ text, start = 0, className = "" }: { text: string; start
 export function Arrow({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
-      <path d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -34,7 +47,13 @@ export function Arrow({ className = "h-4 w-4" }: { className?: string }) {
 function Bell({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
-      <path d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 4-1.5 5.5-1.5 5.5h12s-1.5-1.5-1.5-5.5A4.5 4.5 0 0 0 10 3Zm-1.6 13a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 4-1.5 5.5-1.5 5.5h12s-1.5-1.5-1.5-5.5A4.5 4.5 0 0 0 10 3Zm-1.6 13a1.7 1.7 0 0 0 3.2 0"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -42,7 +61,13 @@ function Bell({ className = "h-4 w-4" }: { className?: string }) {
 function Repeat({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
-      <path d="M4 9V8a3 3 0 0 1 3-3h9m0 0-2.5-2.5M16 5l-2.5 2.5M16 11v1a3 3 0 0 1-3 3H4m0 0 2.5 2.5M4 15l2.5-2.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M4 9V8a3 3 0 0 1 3-3h9m0 0-2.5-2.5M16 5l-2.5 2.5M16 11v1a3 3 0 0 1-3 3H4m0 0 2.5 2.5M4 15l2.5-2.5"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -50,14 +75,30 @@ function Repeat({ className = "h-4 w-4" }: { className?: string }) {
 function Star({ on }: { on: boolean }) {
   return (
     <svg viewBox="0 0 20 20" className="h-7 w-7 md:h-8 md:w-8" aria-hidden="true">
-      <path d="m10 2.5 2.3 4.8 5.2.7-3.8 3.6.9 5.2L10 14.3l-4.6 2.5.9-5.2L2.5 8l5.2-.7L10 2.5Z" fill={on ? "#2E5BFF" : "#DCE4EE"} />
+      <path
+        d="m10 2.5 2.3 4.8 5.2.7-3.8 3.6.9 5.2L10 14.3l-4.6 2.5.9-5.2L2.5 8l5.2-.7L10 2.5Z"
+        fill={on ? "#2E5BFF" : "#DCE4EE"}
+      />
     </svg>
   );
 }
 
-export function Mark({ className = "h-6 w-6", dark = false }: { className?: string; dark?: boolean }) {
+export function Mark({
+  className = "h-6 w-6",
+  dark = false,
+}: {
+  className?: string;
+  dark?: boolean;
+}) {
   const cells = [
-    [0, 0], [1, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2],
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+    [2, 1],
+    [0, 2],
+    [1, 2],
+    [2, 2],
   ];
   return (
     <svg viewBox="0 0 84 84" className={className} aria-hidden="true">
@@ -90,26 +131,39 @@ export function PhoneMock() {
       <div className="phone-screen">
         <div className="flex items-center justify-between">
           <Mark className="h-5 w-5" />
-          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-slate">TABLE 12</span>
+          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-slate">
+            TABLE 12
+          </span>
         </div>
         <p className="mt-5 text-[11px] text-slate">Olive &amp; Oak</p>
-        <p className="font-heading text-[24px] font-extrabold leading-[1.05] tracking-[-0.04em] text-midnight">Welcome back, Ama.</p>
-        <span className="mt-2 inline-block rounded-full bg-lime px-2.5 py-1 text-[10px] font-semibold text-midnight">A thank-you is saved for you.</span>
+        <p className="font-heading text-[24px] font-extrabold leading-[1.05] tracking-[-0.04em] text-midnight">
+          Welcome back, Ama.
+        </p>
+        <span className="mt-2 inline-block rounded-full bg-lime px-2.5 py-1 text-[10px] font-semibold text-midnight">
+          A thank-you is saved for you.
+        </span>
 
         <div className="mt-4 rounded-[20px] bg-white p-3.5 shadow-[0_8px_24px_-16px_rgba(11,31,51,.35)]">
           <div className="flex items-start justify-between">
             <div>
-              <p className="font-mono text-[9px] font-bold tracking-[0.14em] text-slate">THE USUAL</p>
+              <p className="font-mono text-[9px] font-bold tracking-[0.14em] text-slate">
+                THE USUAL
+              </p>
               <p className="mt-1.5 text-[12px] text-midnight">Margherita · 2 × Iced latte</p>
               <p className="mt-1 font-mono text-[11px] text-midnight">GH₵ 19.50</p>
             </div>
-            <span className="rounded-full bg-scan px-3 py-1.5 text-[11px] font-semibold text-white">Add</span>
+            <span className="rounded-full bg-scan px-3 py-1.5 text-[11px] font-semibold text-white">
+              Add
+            </span>
           </div>
         </div>
 
         <div className="mt-4 flex gap-1.5">
           {["Pizza", "Bowls", "Drinks", "Sweet"].map((c, i) => (
-            <span key={c} className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${i === 0 ? "bg-scan text-white" : "bg-white text-midnight"}`}>
+            <span
+              key={c}
+              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${i === 0 ? "bg-scan text-white" : "bg-white text-midnight"}`}
+            >
               {c}
             </span>
           ))}
@@ -124,21 +178,33 @@ export function PhoneMock() {
                 <p className="truncate text-[10px] text-slate">{m.d}</p>
                 <p className="font-mono text-[10px] text-midnight">GH₵ {m.p}</p>
               </div>
-              <span className="grid h-6 w-6 place-items-center rounded-full bg-scan text-[14px] leading-none text-white">+</span>
+              <span className="grid h-6 w-6 place-items-center rounded-full bg-scan text-[14px] leading-none text-white">
+                +
+              </span>
             </div>
           ))}
         </div>
 
         <div className="absolute inset-x-0 bottom-0 flex gap-2 bg-gradient-to-t from-paper from-60% to-transparent px-3 pb-3 pt-10">
-          <span className="flex-1 rounded-full bg-white py-2.5 text-center text-[11px] font-semibold text-midnight">Call waiter</span>
-          <span className="flex-1 rounded-full bg-scan py-2.5 text-center text-[11px] font-semibold text-white">Order · 2</span>
+          <span className="flex-1 rounded-full bg-white py-2.5 text-center text-[11px] font-semibold text-midnight">
+            Call waiter
+          </span>
+          <span className="flex-1 rounded-full bg-scan py-2.5 text-center text-[11px] font-semibold text-white">
+            Order · 2
+          </span>
         </div>
       </div>
     </div>
   );
 }
 
-export function FloatCard({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function FloatCard({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return <div className={`float-card ${className}`}>{children}</div>;
 }
 
@@ -186,9 +252,18 @@ export function ReceiptChip() {
       </div>
       <p className="mt-2 font-mono text-[13px] font-bold text-midnight">NBL-000482</p>
       <div className="mt-3 space-y-1 font-mono text-[11px] text-slate">
-        <div className="flex justify-between"><span>Subtotal</span><span>19.50</span></div>
-        <div className="flex justify-between"><span>Coupon</span><span>−2.00</span></div>
-        <div className="flex justify-between border-t border-dashed border-mist pt-1.5 font-bold text-midnight"><span>Total</span><span>GH₵ 20.48</span></div>
+        <div className="flex justify-between">
+          <span>Subtotal</span>
+          <span>19.50</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Coupon</span>
+          <span>−2.00</span>
+        </div>
+        <div className="flex justify-between border-t border-dashed border-mist pt-1.5 font-bold text-midnight">
+          <span>Total</span>
+          <span>GH₵ 20.48</span>
+        </div>
       </div>
     </FloatCard>
   );
@@ -210,7 +285,11 @@ export function ScanVisual() {
     <div data-reveal="fade" className="scan-visual">
       <div className="qr">
         {cells.map((c, k) => (
-          <span key={k} className={`m ${c.on || c.blue ? "" : "off"} ${c.blue ? "blue" : ""}`} style={v({ "--k": c.i })} />
+          <span
+            key={k}
+            className={`m ${c.on || c.blue ? "" : "off"} ${c.blue ? "blue" : ""}`}
+            style={v({ "--k": c.i })}
+          />
         ))}
       </div>
       <span className="scan-line" />
@@ -228,8 +307,14 @@ export function ScanVisual() {
 export function OrderVisual() {
   return (
     <div className="relative mx-auto w-full max-w-[420px]">
-      <div data-reveal style={v({ "--d": "120ms" })} className="rounded-[32px] bg-white p-6 text-midnight shadow-[0_40px_80px_-40px_rgba(11,31,51,.55)]">
-        <p className="font-mono text-[11px] font-bold tracking-[0.14em] text-slate">TABLE 12 · YOUR ORDER</p>
+      <div
+        data-reveal
+        style={v({ "--d": "120ms" })}
+        className="rounded-[32px] bg-white p-6 text-midnight shadow-[0_40px_80px_-40px_rgba(11,31,51,.55)]"
+      >
+        <p className="font-mono text-[11px] font-bold tracking-[0.14em] text-slate">
+          TABLE 12 · YOUR ORDER
+        </p>
         <div className="mt-5 space-y-4">
           {[
             ["/menu/margherita.jpg", "Margherita", "1", "11.00"],
@@ -250,13 +335,23 @@ export function OrderVisual() {
           <span className="font-bold">GH₵ 19.50</span>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2">
-          <span className="rounded-full bg-scan py-3 text-center text-sm font-semibold text-white">Pay now</span>
-          <span className="rounded-full bg-paper py-3 text-center text-sm font-semibold">Pay later</span>
+          <span className="rounded-full bg-scan py-3 text-center text-sm font-semibold text-white">
+            Pay now
+          </span>
+          <span className="rounded-full bg-paper py-3 text-center text-sm font-semibold">
+            Pay later
+          </span>
         </div>
       </div>
-      <div data-reveal style={v({ "--d": "320ms" })} className="absolute -bottom-8 -left-4 md:-left-10">
+      <div
+        data-reveal
+        style={v({ "--d": "320ms" })}
+        className="absolute -bottom-8 -left-4 md:-left-10"
+      >
         <div className="float-y flex items-center gap-2 rounded-full bg-midnight py-2 pl-2 pr-4 text-sm font-semibold text-white shadow-[0_24px_50px_-20px_rgba(11,31,51,.8)]">
-          <span className="grid h-8 w-8 place-items-center rounded-full bg-lime text-midnight"><Bell /></span>
+          <span className="grid h-8 w-8 place-items-center rounded-full bg-lime text-midnight">
+            <Bell />
+          </span>
           Water · Bill · Help
         </div>
       </div>
@@ -270,7 +365,9 @@ export function ComeBackVisual() {
       <div data-reveal style={v({ "--d": "100ms" })} className="absolute left-0 top-2 w-[82%]">
         <div className="rounded-[28px] bg-white/10 p-5 backdrop-blur">
           <p className="text-sm text-white/70">Olive &amp; Oak</p>
-          <p className="mt-1 font-heading text-2xl font-bold tracking-tight text-white">Welcome back, Ama. The usual?</p>
+          <p className="mt-1 font-heading text-2xl font-bold tracking-tight text-white">
+            Welcome back, Ama. The usual?
+          </p>
           <div className="mt-4 flex items-center gap-2 text-sm text-white/80">
             <Repeat /> Margherita · 2 × Iced latte
           </div>
@@ -279,7 +376,9 @@ export function ComeBackVisual() {
       <div data-reveal style={v({ "--d": "260ms" })} className="absolute bottom-6 right-0 w-[78%]">
         <div className="ticket rotate-[-4deg]">
           <p className="font-mono text-[11px] font-bold tracking-[0.14em]">NEXT VISIT</p>
-          <p className="mt-2 font-heading text-[28px] font-extrabold leading-[1.05] tracking-[-0.04em]">A thank-you is saved for you.</p>
+          <p className="mt-2 font-heading text-[28px] font-extrabold leading-[1.05] tracking-[-0.04em]">
+            A thank-you is saved for you.
+          </p>
           <div className="mt-4 flex items-center justify-between font-mono text-xs">
             <span>AMA-7K4Q</span>
             <span>15% off next visit</span>
@@ -298,11 +397,15 @@ export function KanbanVisual() {
     <div className="kanban">
       {cols.map((c, i) => (
         <div key={c} className="col">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-slate">{c.toUpperCase()}</p>
+          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-slate">
+            {c.toUpperCase()}
+          </p>
           <div className="mt-2 space-y-1.5">
             {Array.from({ length: [2, 1, 2, 1][i] }).map((_, k) => (
               <div key={k} className="tk">
-                <span className="font-mono text-[10px] font-bold">T{[4, 7, 9, 2, 11, 5][i + k]}</span>
+                <span className="font-mono text-[10px] font-bold">
+                  T{[4, 7, 9, 2, 11, 5][i + k]}
+                </span>
                 <span className="mt-1 block h-1.5 w-3/4 rounded-full bg-mist" />
               </div>
             ))}
@@ -332,7 +435,9 @@ export function SharedVisual() {
         ))}
       </div>
       <Arrow className="h-5 w-5 text-slate" />
-      <span className="rounded-full bg-paper px-4 py-2 text-sm font-semibold text-midnight">One order · split</span>
+      <span className="rounded-full bg-paper px-4 py-2 text-sm font-semibold text-midnight">
+        One order · split
+      </span>
     </div>
   );
 }
@@ -340,7 +445,9 @@ export function SharedVisual() {
 export function UsualVisual() {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <span className="rounded-full bg-paper px-4 py-2 text-sm text-midnight">Margherita · 2 × Iced latte</span>
+      <span className="rounded-full bg-paper px-4 py-2 text-sm text-midnight">
+        Margherita · 2 × Iced latte
+      </span>
       <span className="pulse-ring inline-flex items-center gap-2 rounded-full bg-scan px-4 py-2 text-sm font-semibold text-white">
         <Repeat /> Order again
       </span>
@@ -354,7 +461,11 @@ export function QuietVisual() {
     <div className="w-full">
       <div className="bars">
         {bars.map((h, i) => (
-          <span key={i} className={i === 4 || i === 5 ? "quiet" : ""} style={v({ "--h": `${h}%`, "--k": i })} />
+          <span
+            key={i}
+            className={i === 4 || i === 5 ? "quiet" : ""}
+            style={v({ "--h": `${h}%`, "--k": i })}
+          />
         ))}
       </div>
       <div className="mt-2 flex justify-between font-mono text-[10px] text-slate">
@@ -375,7 +486,9 @@ export function PrivateVisual() {
         ))}
       </div>
       <Arrow className="h-5 w-5 text-slate" />
-      <span className="rounded-full bg-midnight px-4 py-2 text-sm font-semibold text-white">To the manager</span>
+      <span className="rounded-full bg-midnight px-4 py-2 text-sm font-semibold text-white">
+        To the manager
+      </span>
     </div>
   );
 }
@@ -388,13 +501,23 @@ export function WinBackVisual() {
   ];
   return (
     <div className="winback">
-      <span className="track"><span className="fill" /></span>
+      <span className="track">
+        <span className="fill" />
+      </span>
       <div className="grid grid-cols-3">
         {stops.map(([d, t], i) => (
-          <div key={d} className={`stop ${i === 0 ? "text-left" : i === 1 ? "text-center" : "text-right"}`} style={v({ "--k": i })}>
+          <div
+            key={d}
+            className={`stop ${i === 0 ? "text-left" : i === 1 ? "text-center" : "text-right"}`}
+            style={v({ "--k": i })}
+          >
             <span className={`dot ${i === 0 ? "" : i === 1 ? "mx-auto" : "ml-auto"}`} />
-            <p className="mt-5 font-mono text-xs font-bold tracking-[0.14em] text-scan">{d.toUpperCase()}</p>
-            <p className="mt-1 font-heading text-xl font-bold tracking-tight text-midnight md:text-2xl">{t}</p>
+            <p className="mt-5 font-mono text-xs font-bold tracking-[0.14em] text-scan">
+              {d.toUpperCase()}
+            </p>
+            <p className="mt-1 font-heading text-xl font-bold tracking-tight text-midnight md:text-2xl">
+              {t}
+            </p>
           </div>
         ))}
       </div>
@@ -409,7 +532,9 @@ export function RippleGrid() {
     for (let x = 0; x < n; x++) {
       const dist = Math.hypot(x - 3, y - 3);
       const tone = x === 3 && y === 3 ? "lime" : (x + y * 3) % 7 === 0 ? "deep" : "";
-      cells.push(<span key={`${x}-${y}`} className={tone} style={v({ "--dist": dist.toFixed(2) })} />);
+      cells.push(
+        <span key={`${x}-${y}`} className={tone} style={v({ "--dist": dist.toFixed(2) })} />
+      );
     }
   }
   return (

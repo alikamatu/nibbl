@@ -9,7 +9,13 @@ export function Faq({ items = all }: { items?: QA[] }) {
   return (
     <div className="faq">
       {items.map((f, i) => (
-        <details key={f.q} data-reveal className="faq-item" style={v({ "--d": `${Math.min(i, 5) * 60}ms` })} open={i === 0}>
+        <details
+          key={f.q}
+          data-reveal
+          className="faq-item"
+          style={v({ "--d": `${Math.min(i, 5) * 60}ms` })}
+          open={i === 0}
+        >
           <summary>
             <h3 className="faq-q">{f.q}</h3>
             <span className="faq-icon" aria-hidden="true" />

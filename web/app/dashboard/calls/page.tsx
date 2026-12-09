@@ -1,34 +1,132 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { staffApi } from "@/components/dash/Shell";
+import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
+import { Badge, Button, EmptyState, SkeletonRows, useToast } from "@/components/ui";
+import { IconBell } from "@/components/ui/icons";
 import { when } from "@/lib/format";
 
-type Call = { id: string; tableLabel: string; reason: string; status: string; createdAt: string; responseSeconds: number };
+type Call = {
+  id: string;
+  tableLabel: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+  responseSeconds: number;
+};
+
+const reasonName: Record<string, string> = { water: "Water", bill: "The bill", help: "Help" };
+const statusTone = (s: string) => (s === "open" ? "red" : s === "done" ? "neutral" : "amber");
+const statusName = (s: string) => (s === "open" ? "Waiting" : s === "done" ? "Done" : "On the way");
+
 export default function CallsPage() {
-  const [data, setData] = useState<{ calls: Call[]; averageResponseSeconds: number }>({ calls: [], averageResponseSeconds: 0 });
-  async function load() { setData(await staffApi("/api/calls")); }
-  useEffect(() => { void load(); const t = setInterval(() => void load(), 4000); return () => clearInterval(t); }, []);
-  async function act(id: string, done: boolean) {
-    await staffApi(`/api/calls/${id}/${done ? "done" : "ack"}`, { method: "POST", body: "{}" });
-    await load();
+  const toast = useToast();
+  const [data, setData] = useState<{ calls: Call[]; averageResponseSeconds: number } | null>(null);
+  const [busy, setBusy] = useState("");
+  async function load() {
+    try {
+      setData(await staffApi("/api/calls"));
+    } catch (e) {
+      toast.error(errText(e));
+    }
   }
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), 4000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function act(c: Call, done: boolean) {
+    setBusy(c.id + done);
+    try {
+      await staffApi(`/api/calls/${c.id}/${done ? "done" : "ack"}`, {
+        method: "POST",
+        body: "{}",
+      });
+      await load();
+      toast.success(done ? `${c.tableLabel} is sorted.` : `${c.tableLabel} knows you're coming.`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const avg = data?.averageResponseSeconds;
+  const waiting = data?.calls.filter((c) => c.status === "open").length ?? 0;
+
   return (
-    <div>
-      <h1 className="font-heading text-4xl font-extrabold">Waiter calls</h1>
-      <p className="text-slate">Average response {data.averageResponseSeconds ? `${data.averageResponseSeconds}s` : "—"} over the last 7 days.</p>
-      {data.calls.length === 0 && <p className="mt-6 text-slate">No calls right now.</p>}
-      <ul className="mt-4 space-y-3">
-        {data.calls.map((c) => (
-          <li key={c.id} className="card flex flex-wrap items-center justify-between gap-3 p-4">
-            <div><p className="font-heading text-lg font-bold">{c.tableLabel}</p><p className="text-sm capitalize">{c.reason} · {c.status} · {when(c.createdAt)}</p></div>
-            <div className="flex gap-2">
-              {c.status === "open" && <button className="btn btn-primary !py-2" onClick={() => act(c.id, false)}>On my way</button>}
-              {c.status !== "done" && <button className="btn btn-ghost !py-2" onClick={() => act(c.id, true)}>Done</button>}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <>
+      <PageHeader
+        title="Waiter calls"
+        description="Water, the bill or a hand. Tap On my way so the table knows someone's coming."
+      />
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
+        <div className="dash-stat">
+          <p className="label text-slate">Waiting</p>
+          <p className="dash-stat-value">{data ? waiting : "–"}</p>
+        </div>
+        <div className="dash-stat">
+          <p className="label text-slate">Avg. response</p>
+          <p className="dash-stat-value">{avg ? `${avg}s` : "–"}</p>
+          <p className="text-[13px] text-slate">Last 7 days</p>
+        </div>
+      </div>
+      {!data ? (
+        <SkeletonRows rows={3} height={88} />
+      ) : data.calls.length === 0 ? (
+        <EmptyState icon={<IconBell size={26} />} title="No calls right now">
+          When a guest taps Call waiter, it shows up here straight away.
+        </EmptyState>
+      ) : (
+        <ul className="u-surface dash-list overflow-hidden">
+          {data.calls.map((c) => (
+            <li key={c.id} className="dash-row flex-wrap sm:flex-nowrap">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl ${c.status === "open" ? "bg-[rgba(215,38,61,0.1)] text-alert" : "bg-[rgba(11,31,51,0.05)] text-slate"}`}
+                  aria-hidden="true"
+                >
+                  <IconBell size={20} />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate font-heading text-[17px] font-bold leading-6">
+                    {c.tableLabel}
+                  </p>
+                  <p className="text-[13px] text-slate">
+                    {reasonName[c.reason] || c.reason} · {when(c.createdAt)}
+                  </p>
+                </div>
+              </div>
+              <Badge tone={statusTone(c.status)} dot live={c.status === "open"}>
+                {statusName(c.status)}
+              </Badge>
+              {c.status !== "done" ? (
+                <div className="flex w-full gap-2 sm:w-auto">
+                  {c.status === "open" ? (
+                    <Button
+                      size="sm"
+                      className="flex-1 sm:flex-none"
+                      loading={busy === c.id + false}
+                      onClick={() => act(c, false)}
+                    >
+                      On my way
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    className="flex-1 sm:flex-none"
+                    loading={busy === c.id + true}
+                    onClick={() => act(c, true)}
+                  >
+                    Done
+                  </Button>
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

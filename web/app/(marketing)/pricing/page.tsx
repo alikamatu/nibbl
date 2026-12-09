@@ -10,17 +10,35 @@ import { comparison, faqs, plans, site } from "@/lib/site";
 const description =
   "Compare Nibbl's Starter, Growth and Pro plans: QR menu and ordering, payments and receipts on every plan, plus campaigns, loyalty, win-back, analytics and multi-branch as you grow.";
 
-export const metadata: Metadata = pageMeta({ title: "Pricing and plans", shareTitle: `${site.name} pricing and plans`, description, path: "/pricing" });
+export const metadata: Metadata = pageMeta({
+  title: "Pricing and plans",
+  shareTitle: `${site.name} pricing and plans`,
+  description,
+  path: "/pricing",
+});
 
 const pricingFaqs = faqs.filter((f) =>
-  ["How do guests pay?", "Which currencies does Nibbl support?", "Can I run more than one branch?", "Who on my team can use Nibbl?", "Do guests need to download an app or make an account?"].includes(f.q),
+  [
+    "How do guests pay?",
+    "Which currencies does Nibbl support?",
+    "Can I run more than one branch?",
+    "Who on my team can use Nibbl?",
+    "Do guests need to download an app or make an account?",
+  ].includes(f.q)
 );
 
 function Yes() {
   return (
     <span className="yes">
       <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-        <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="m3.5 8.5 3 3 6-7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
       <span className="sr-only">Included</span>
     </span>
@@ -42,14 +60,31 @@ export default function PricingPage() {
         <PlanCards headingLevel="h2" />
       </section>
 
-      <section className="mx-auto max-w-[1320px] px-5 pt-28 md:px-10 md:pt-44" aria-labelledby="compare-title">
-        <p data-reveal className="label text-scan">Compare</p>
-        <h2 id="compare-title" aria-label="Every feature, side by side." data-reveal="split" className="split section-title mt-6">
+      <section
+        className="mx-auto max-w-[1320px] px-5 pt-28 md:px-10 md:pt-44"
+        aria-labelledby="compare-title"
+      >
+        <p data-reveal className="label text-scan">
+          Compare
+        </p>
+        <h2
+          id="compare-title"
+          aria-label="Every feature, side by side."
+          data-reveal="split"
+          className="split section-title mt-6"
+        >
           <Words text="Every feature," />
           <br />
           <Words text="side by side." start={2} />
         </h2>
-        <div data-reveal="scale" className="compare-wrap mt-12 md:mt-20" style={v({ "--d": "100ms" })} tabIndex={0} role="region" aria-label="Plan comparison table, scrolls sideways on small screens">
+        <div
+          data-reveal="scale"
+          className="compare-wrap mt-12 md:mt-20"
+          style={v({ "--d": "100ms" })}
+          tabIndex={0}
+          role="region"
+          aria-label="Plan comparison table, scrolls sideways on small screens"
+        >
           <table className="compare">
             <caption className="sr-only">Features included in each Nibbl plan</caption>
             <thead>
@@ -59,7 +94,9 @@ export default function PricingPage() {
                 </th>
                 {plans.map((p) => (
                   <th key={p.id} scope="col" className={p.featured ? "pro-col" : ""}>
-                    <span className={`label ${p.featured ? "text-midnight" : "text-scan"}`}>{p.name}</span>
+                    <span className={`label ${p.featured ? "text-midnight" : "text-scan"}`}>
+                      {p.name}
+                    </span>
                   </th>
                 ))}
               </tr>
@@ -70,7 +107,13 @@ export default function PricingPage() {
                   <th scope="row">{label}</th>
                   {on.map((has, i) => (
                     <td key={i} className={plans[i].featured ? "pro-col" : ""}>
-                      {has ? <Yes /> : <span className="text-slate/50" aria-label="Not included">–</span>}
+                      {has ? (
+                        <Yes />
+                      ) : (
+                        <span className="text-slate/50" aria-label="Not included">
+                          –
+                        </span>
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -80,10 +123,15 @@ export default function PricingPage() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1320px] px-5 py-28 md:px-10 md:py-48" aria-labelledby="pricing-faq-title">
+      <section
+        className="mx-auto max-w-[1320px] px-5 py-28 md:px-10 md:py-48"
+        aria-labelledby="pricing-faq-title"
+      >
         <div className="grid gap-10 lg:grid-cols-[.8fr_1.2fr] lg:gap-20">
           <div className="lg:sticky lg:top-32 lg:self-start">
-            <p data-reveal className="label text-scan">Questions</p>
+            <p data-reveal className="label text-scan">
+              Questions
+            </p>
             <h2 id="pricing-faq-title" data-reveal="split" className="split section-title mt-6">
               <Words text="Before you start." />
             </h2>

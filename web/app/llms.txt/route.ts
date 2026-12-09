@@ -25,5 +25,10 @@ export function GET() {
     "## Questions",
     ...faqs.flatMap((f) => [`### ${f.q}`, f.a, ""]),
   ].join("\n");
-  return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } });
+  return new Response(body, {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "public, max-age=3600",
+    },
+  });
 }

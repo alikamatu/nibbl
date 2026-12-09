@@ -1,7 +1,9 @@
 import type { MetadataRoute } from "next";
 import { absoluteUrl } from "@/lib/site";
 
-const pages: Array<[path: string, priority: number, changeFrequency: "weekly" | "monthly" | "yearly"]> = [
+const pages: Array<
+  [path: string, priority: number, changeFrequency: "weekly" | "monthly" | "yearly"]
+> = [
   ["/", 1, "weekly"],
   ["/pricing", 0.9, "monthly"],
   ["/about", 0.7, "monthly"],
@@ -12,5 +14,10 @@ const pages: Array<[path: string, priority: number, changeFrequency: "weekly" | 
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date();
-  return pages.map(([path, priority, changeFrequency]) => ({ url: absoluteUrl(path), lastModified, changeFrequency, priority }));
+  return pages.map(([path, priority, changeFrequency]) => ({
+    url: absoluteUrl(path),
+    lastModified,
+    changeFrequency,
+    priority,
+  }));
 }

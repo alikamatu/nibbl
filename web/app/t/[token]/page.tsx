@@ -3,42 +3,100 @@
 import Link from "next/link";
 import { useState } from "react";
 import { UsualCard, Welcome, useGuest } from "@/components/guest/GuestFrame";
+import { Alert, ChipGroup, Skeleton } from "@/components/ui";
+import { IconImage, IconPlus } from "@/components/ui/icons";
 import { money } from "@/lib/format";
 
 export default function MenuPage() {
   const { data, error, token } = useGuest();
   const [cat, setCat] = useState("");
-  if (error && !data) return <p className="pt-8">{error}</p>;
-  if (!data) return <p className="pt-8 text-slate">Opening the menu…</p>;
+  if (error && !data)
+    return (
+      <div className="pt-6">
+        <Alert tone="error" title="The menu didn't open">
+          {error}
+        </Alert>
+      </div>
+    );
+  if (!data)
+    return (
+      <div className="grid gap-3 pt-2" role="status" aria-label="Opening the menu">
+        <Skeleton className="h-4 w-20" />
+        <Skeleton className="h-20 w-4/5" />
+        <Skeleton className="mt-4 h-10 w-full rounded-full" />
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-[116px] rounded-[24px]" />
+        ))}
+      </div>
+    );
   const active = cat || data.categories[0]?.id;
   const items = data.items.filter((i) => i.categoryId === active);
   return (
     <div>
       <Welcome />
       <UsualCard />
-      <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
-        {data.categories.map((c) => (
-          <button key={c.id} onClick={() => setCat(c.id)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${c.id === active ? "bg-scan text-white" : "border border-mist bg-white"}`}>{c.name}</button>
-        ))}
-      </div>
-      <ul className="mt-3 divide-y divide-mist">
-        {items.map((item) => (
-          <li key={item.id} className={item.soldOut ? "opacity-60" : ""}>
-            <Link href={item.soldOut ? "#" : `/t/${token}/item/${item.id}`} className="flex gap-3 py-4">
-              <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-mist">
-                {item.photoUrl && <img src={item.photoUrl} alt="" className="h-full w-full object-cover" />}
+      {data.categories.length > 1 ? (
+        <div className="guest-cats">
+          <ChipGroup
+            label="Menu section"
+            value={active}
+            onChange={(v) => {
+              setCat(v);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            options={data.categories.map((c) => ({ value: c.id, label: c.name }))}
+          />
+        </div>
+      ) : null}
+      <ul key={active} className="u-stagger mt-3 grid gap-3">
+        {items.map((item) => {
+          const inner = (
+            <>
+              <div className="guest-thumb">
+                {item.photoUrl ? (
+                  <img src={item.photoUrl} alt="" width={92} height={92} loading="lazy" />
+                ) : (
+                  <IconImage size={24} />
+                )}
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="font-heading text-lg font-bold leading-6">{item.name}</h2>
-                  {!item.soldOut && <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-scan text-lg text-white">+</span>}
+              <div className="flex min-w-0 flex-1 flex-col py-1">
+                <h2 className="font-heading text-[17px] font-bold leading-[22px] tracking-tight">
+                  {item.name}
+                </h2>
+                <p className="mt-1 line-clamp-2 text-[14px] leading-5 text-slate">
+                  {item.soldOut ? "Sold out for today." : item.description}
+                </p>
+                <div className="mt-auto flex items-end justify-between gap-2 pt-2">
+                  <span className="money text-[15px] font-semibold">
+                    {money(item.price, data.restaurant.currency)}
+                  </span>
+                  {!item.soldOut ? (
+                    <span className="guest-add" aria-hidden="true">
+                      <IconPlus size={18} strokeWidth={2.4} />
+                    </span>
+                  ) : null}
                 </div>
-                <p className="text-sm text-slate">{item.soldOut ? "Sold out for today." : item.description}</p>
-                <p className="money mt-1 text-sm">{money(item.price, data.restaurant.currency)}</p>
               </div>
-            </Link>
-          </li>
-        ))}
+            </>
+          );
+          return (
+            <li key={item.id}>
+              {item.soldOut ? (
+                <div className="guest-item" aria-disabled="true">
+                  {inner}
+                </div>
+              ) : (
+                <Link
+                  href={`/t/${token}/item/${item.id}`}
+                  className="guest-item"
+                  aria-label={`${item.name}, ${money(item.price, data.restaurant.currency)}`}
+                >
+                  {inner}
+                </Link>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

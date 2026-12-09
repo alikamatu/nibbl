@@ -1,56 +1,42 @@
 "use client";
 
-import { forwardRef, useId, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
+import { Alert, Button, Field as UField, Input, PasswordInput } from "@/components/ui";
 
-type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
+type FieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & {
   label: string;
   hint?: ReactNode;
   error?: string;
   aside?: ReactNode;
 };
 
-export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ label, hint, error, aside, id, className = "", ...rest }, ref) {
-  const auto = useId();
-  const inputId = id || auto;
-  const hintId = hint ? `${inputId}-hint` : undefined;
-  const errId = error ? `${inputId}-error` : undefined;
+/** A labelled text input from the UI kit, with the props the auth forms pass. */
+export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
+  { label, hint, error, aside, id, ...rest },
+  ref
+) {
   return (
-    <div className="field">
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={inputId} className="field-label">{label}</label>
-        {aside}
-      </div>
-      <input
-        ref={ref}
-        id={inputId}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={[hintId, errId].filter(Boolean).join(" ") || undefined}
-        className={`field-input ${className}`}
-        {...rest}
-      />
-      {hint && !error ? <p id={hintId} className="field-hint">{hint}</p> : null}
-      {error ? <p id={errId} className="field-error">{error}</p> : null}
-    </div>
+    <UField label={label} hint={hint} error={error} aside={aside} id={id}>
+      <Input ref={ref} {...rest} />
+    </UField>
   );
 });
 
-export function PasswordField({ showStrength = false, ...props }: Omit<FieldProps, "type"> & { showStrength?: boolean }) {
-  const [shown, setShown] = useState(false);
-  const value = typeof props.value === "string" ? props.value : "";
+export function PasswordField({
+  showStrength = false,
+  label,
+  hint,
+  error,
+  aside,
+  id,
+  ...rest
+}: Omit<FieldProps, "type"> & { showStrength?: boolean }) {
+  const value = typeof rest.value === "string" ? rest.value : "";
   return (
-    <div className="relative">
-      <Field {...props} type={shown ? "text" : "password"} className="!pr-24" spellCheck={false} autoCapitalize="none" />
-      <button
-        type="button"
-        className="reveal-btn"
-        onClick={() => setShown((s) => !s)}
-        aria-label={shown ? "Hide password" : "Show password"}
-        aria-pressed={shown}
-      >
-        {shown ? "Hide" : "Show"}
-      </button>
+    <UField label={label} hint={hint} error={error} aside={aside} id={id}>
+      <PasswordInput {...rest} />
       {showStrength ? <Strength value={value} /> : null}
-    </div>
+    </UField>
   );
 }
 
@@ -81,18 +67,20 @@ function Strength({ value }: { value: string }) {
 
 export function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
   return (
-    <button type="submit" className="pill pill-blue pill-lg w-full" disabled={busy} aria-busy={busy}>
-      {busy ? <span className="spinner" aria-hidden="true" /> : null}
-      <span>{busy ? "One moment…" : children}</span>
-    </button>
+    <Button type="submit" size="lg" block loading={busy} loadingText="One moment…">
+      {children}
+    </Button>
   );
 }
 
-export function FormAlert({ children, tone = "error" }: { children: ReactNode; tone?: "error" | "info" }) {
-  if (!children) return null;
-  return (
-    <div role={tone === "error" ? "alert" : "status"} className={`form-alert ${tone === "error" ? "form-alert-error" : "form-alert-info"}`}>
-      {children}
-    </div>
-  );
+export function FormAlert({
+  children,
+  tone = "error",
+}: {
+  children: ReactNode;
+  tone?: "error" | "info";
+}) {
+  const empty = !children || (Array.isArray(children) && children.every((c) => !c));
+  if (empty) return null;
+  return <Alert tone={tone}>{children}</Alert>;
 }

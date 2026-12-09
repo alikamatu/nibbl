@@ -7,5 +7,9 @@ export const size = ogSize;
 export const contentType = ogContentType;
 
 export default function Image() {
-  return renderOg({ eyebrow: site.line, title: site.tagline, subtitle: "QR ordering, payments and a customer relationship in one product." });
+  return renderOg({
+    eyebrow: site.line,
+    title: site.tagline,
+    subtitle: "QR ordering, payments and a customer relationship in one product.",
+  });
 }

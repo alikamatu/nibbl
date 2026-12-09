@@ -4,35 +4,96 @@
 
 /* Fonts are loaded by next/font in app/layout.tsx and exposed as --font-heading, --font-body and --font-mono. */
 
-html, body { background: #F6F8FB; color: #0B1F33; }
-body { font-family: var(--font-body), system-ui, sans-serif; font-size: 16px; line-height: 26px; }
-h1, h2, h3, h4 { font-family: var(--font-heading), system-ui, sans-serif; }
-html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
-:focus-visible { outline: 2px solid #2E5BFF; outline-offset: 3px; border-radius: 6px; }
-.skip-link {
-  position: fixed; left: 16px; top: -60px; z-index: 100;
-  border-radius: 999px; background: #0B1F33; color: #fff; padding: 10px 18px; font-weight: 600;
-  transition: top .2s;
+html,
+body {
+  background: #f6f8fb;
+  color: #0b1f33;
 }
-.skip-link:focus { top: 16px; }
+body {
+  font-family: var(--font-body), system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 26px;
+}
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-heading), system-ui, sans-serif;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+:focus-visible {
+  outline: 2px solid #2e5bff;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: -60px;
+  z-index: 100;
+  border-radius: 999px;
+  background: #0b1f33;
+  color: #fff;
+  padding: 10px 18px;
+  font-weight: 600;
+  transition: top 0.2s;
+}
+.skip-link:focus {
+  top: 16px;
+}
 
+/* Legacy helpers, kept in step with the UI kit (components/ui/ui.css). */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  height: 48px;
   border-radius: 999px;
-  padding: 12px 18px;
+  padding: 0 20px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.3s;
 }
-.btn-primary { background: #2E5BFF; color: #fff; }
-.btn-primary:disabled { opacity: 0.5; }
-.btn-ghost { background: #fff; color: #0B1F33; border: 1.5px solid #DCE4EE; }
-.btn-dark { background: #0B1F33; color: #fff; }
-.btn-lime { background: #C8F34D; color: #0B1F33; }
-.card { background: #fff; border: 1px solid #DCE4EE; border-radius: 20px; }
-.money { font-family: var(--font-mono), ui-monospace, monospace; }
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-primary {
+  background: #2e5bff;
+  color: #fff;
+}
+.btn-ghost {
+  background: rgba(11, 31, 51, 0.05);
+  color: #0b1f33;
+}
+.btn-dark {
+  background: #0b1f33;
+  color: #fff;
+}
+.btn-lime {
+  background: #c8f34d;
+  color: #0b1f33;
+}
+.card {
+  background: #fff;
+  border-radius: 24px;
+  box-shadow:
+    0 1px 2px rgba(11, 31, 51, 0.04),
+    0 2px 8px -2px rgba(11, 31, 51, 0.05);
+}
+.money {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
 .label {
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 12px;
@@ -40,13 +101,14 @@ html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-input, select, textarea {
-  width: 100%;
-  border: 1.5px solid #DCE4EE;
-  border-radius: 12px;
-  background: #fff;
-  color: #0B1F33;
-  padding: 12px 14px;
-  font: inherit;
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid #2E5BFF; border-color: transparent; }
+::selection {
+  background: #c8f34d;
+  color: #0b1f33;
+}
+img {
+  max-width: 100%;
+}
