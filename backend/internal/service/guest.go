@@ -484,7 +484,30 @@ func (s *Service) ReceiptByNumber(ctx context.Context, number string) (model.Rec
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return rec, E(404, "We couldn't find that receipt.")
 	}
-	return rec, err
+	if err != nil {
+		return rec, err
+	}
+	// Backfill missing brand/contact details on older receipts from the restaurant profile.
+	if rec.LogoURL == "" || rec.LogoKey == "" || rec.Phone == "" || rec.ContactEmail == "" || rec.Website == "" {
+		if rest, rerr := s.restaurant(ctx, rec.RestaurantID); rerr == nil {
+			if rec.LogoURL == "" {
+				rec.LogoURL = rest.LogoURL
+			}
+			if rec.LogoKey == "" {
+				rec.LogoKey = rest.LogoKey
+			}
+			if rec.Phone == "" {
+				rec.Phone = rest.Phone
+			}
+			if rec.ContactEmail == "" {
+				rec.ContactEmail = rest.ContactEmail
+			}
+			if rec.Website == "" {
+				rec.Website = rest.Website
+			}
+		}
+	}
+	return rec, nil
 }
 
 func (s *Service) EnsureReceiptPDF(ctx context.Context, rec *model.Receipt) ([]byte, error) {
@@ -506,7 +529,7 @@ func (s *Service) EnsureReceiptPDF(ctx context.Context, rec *model.Receipt) ([]b
 			}
 		}
 	}
-	b, err := renderReceipt(s, *rec)
+	b, err := renderReceipt(ctx, s, *rec)
 	if err != nil {
 		return nil, err
 	}

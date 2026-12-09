@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-pdf/fpdf"
+	"github.com/nibbl-menu/nibbl/internal/media"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
 	"github.com/skip2/go-qrcode"
@@ -49,12 +50,14 @@ func pngBytes(content string, size int) ([]byte, error) {
 }
 
 // RenderReceipt draws a Clean Scan receipt: white card, mono lines, a Signal Lime coupon block.
-func RenderReceipt(fontDir, brandDir string, rec model.Receipt) ([]byte, error) {
+// RenderReceipt draws a receipt. logo is the restaurant's PNG or JPEG logo;
+// when it is empty or unreadable the Nibbl logo is used.
+func RenderReceipt(fontDir, brandDir string, rec model.Receipt, logo []byte) ([]byte, error) {
 	modLines := 0
 	for _, ln := range rec.Lines {
 		modLines += len(ln.Modifiers)
 	}
-	height := 168.0 + float64(len(rec.Lines)+modLines)*7
+	height := 174.0 + float64(len(rec.Lines)+modLines)*7 + float64(len(contactLines(rec)))*5
 	if rec.CouponCode != "" {
 		height += 42
 	}
@@ -76,9 +79,11 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt) ([]byte, error) 
 	doc.SetFillColor(255, 255, 255)
 	doc.Rect(0, 0, 92, height, "F")
 
-	logo := filepath.Join(brandDir, "nibbl-logo-horizontal-fullcolour-800w.png")
-	if _, err := os.Stat(logo); err == nil {
-		doc.ImageOptions(logo, 28, 8, 36, 0, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+	if !restaurantLogo(doc, logo) {
+		nibbl := filepath.Join(brandDir, "nibbl-logo-horizontal-fullcolour-800w.png")
+		if _, err := os.Stat(nibbl); err == nil {
+			doc.ImageOptions(nibbl, 28, 8, 36, 0, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+		}
 	}
 	y := 24.0
 	doc.SetFont("Jakarta", "", 16)
@@ -91,7 +96,18 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt) ([]byte, error) 
 		doc.SetTextColor(slateR, slateG, slateB)
 		doc.SetXY(8, y)
 		doc.CellFormat(76, 4, rec.Address, "", 0, "C", false, 0, "")
-		y += 6
+		y += 5
+	}
+	contactLines := contactLines(rec)
+	for _, line := range contactLines {
+		doc.SetFont("Inter", "", 8)
+		doc.SetTextColor(slateR, slateG, slateB)
+		doc.SetXY(8, y)
+		doc.CellFormat(76, 4, line, "", 0, "C", false, 0, "")
+		y += 4.5
+	}
+	if rec.Address != "" || len(contactLines) > 0 {
+		y++
 	}
 	y = dash(doc, y)
 	y = pair(doc, y, "Mono", 8, slateR, slateG, slateB, "Receipt "+rec.Number, rec.TableLabel)
@@ -186,6 +202,52 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt) ([]byte, error) 
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// restaurantLogo draws the logo centred in a 14 mm tall band at the top,
+// no wider than 60 mm. Supports PNG, JPEG, and WebP (transcoded for fpdf).
+func restaurantLogo(doc *fpdf.Fpdf, logo []byte) bool {
+	imgBytes, kind, ok := media.ForPDF(logo)
+	if !ok {
+		return false
+	}
+	info := doc.RegisterImageOptionsReader("restaurant-logo", fpdf.ImageOptions{ImageType: kind}, bytes.NewReader(imgBytes))
+	if doc.Err() || info == nil || info.Height() == 0 {
+		doc.ClearError()
+		return false
+	}
+	h := 14.0
+	w := h * info.Width() / info.Height()
+	if w > 60 {
+		w, h = 60, 60*info.Height()/info.Width()
+	}
+	doc.ImageOptions("restaurant-logo", (92-w)/2, 8+(14-h)/2, w, h, false, fpdf.ImageOptions{ImageType: kind}, 0, "")
+	return true
+}
+
+// contactLines splits phone, email, and website into concise centered lines.
+func contactLines(rec model.Receipt) []string {
+	first := []string{}
+	if rec.Phone != "" {
+		first = append(first, rec.Phone)
+	}
+	if rec.ContactEmail != "" {
+		first = append(first, trim(rec.ContactEmail, 36))
+	}
+	out := []string{}
+	if len(first) > 0 {
+		joined := strings.Join(first, " · ")
+		if len([]rune(joined)) <= 44 {
+			out = append(out, joined)
+		} else {
+			out = append(out, first...)
+		}
+	}
+	if rec.Website != "" {
+		site := strings.TrimPrefix(strings.TrimPrefix(rec.Website, "https://"), "http://")
+		out = append(out, strings.TrimSuffix(trim(site, 42), "/"))
+	}
+	return out
 }
 
 func payLabel(method string) string {

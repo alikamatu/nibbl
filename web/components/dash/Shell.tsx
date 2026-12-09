@@ -13,6 +13,7 @@ import {
   IconLogout,
   IconMegaphone,
   IconMenuBook,
+  IconChevronRight,
   IconMore,
   IconOrders,
   IconReceipt,
@@ -23,12 +24,19 @@ import {
   IconUsers,
 } from "@/components/ui/icons";
 import { api, staffToken } from "@/lib/api";
+import { syncCachedRestaurant, type RestaurantProfile } from "@/lib/profile";
 import "./dash.css";
 
 export type Profile = {
   token: string;
   staff: { role: string; name: string; email?: string };
-  restaurant: { id: string; name: string; plan: string; currency?: string };
+  restaurant: {
+    id: string;
+    name: string;
+    plan: string;
+    currency?: string;
+    logoUrl?: string;
+  };
 };
 
 type Need = "all" | "floor" | "owner" | "manage" | "growth" | "pro";
@@ -89,13 +97,18 @@ const roleName: Record<string, string> = {
 export function useStaff() {
   const [profile, setProfile] = useState<Profile | null>(null);
   useEffect(() => {
-    const raw = localStorage.getItem("nibbl.staff.profile");
-    if (!raw || !staffToken()) return;
-    try {
-      setProfile(JSON.parse(raw));
-    } catch {
-      /* ignore */
-    }
+    const read = () => {
+      const raw = localStorage.getItem("nibbl.staff.profile");
+      if (!raw || !staffToken()) return;
+      try {
+        setProfile(JSON.parse(raw));
+      } catch {
+        /* ignore */
+      }
+    };
+    read();
+    window.addEventListener("nibbl:profile", read);
+    return () => window.removeEventListener("nibbl:profile", read);
   }, []);
   return profile;
 }
@@ -116,7 +129,16 @@ export function Shell({ children }: { children: ReactNode }) {
   const rank = plan === "pro" ? 3 : plan === "growth" ? 2 : 1;
 
   useEffect(() => {
-    if (!staffToken()) router.replace(`/login?next=${encodeURIComponent(path)}`);
+    if (!staffToken()) {
+      router.replace(`/login?next=${encodeURIComponent(path)}`);
+      return;
+    }
+    // Keep the venue avatar, logo, name, and plan synced with the backend.
+    staffApi<{ restaurant: RestaurantProfile }>("/api/me")
+      .then((me) => syncCachedRestaurant(me.restaurant))
+      .catch(() => {
+        /* non-blocking */
+      });
     // Only on first load: the token doesn't change while the dashboard is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -175,6 +197,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   const venue = profile?.restaurant.name || "Your restaurant";
+  const logoUrl = profile?.restaurant.logoUrl || "";
   const initial = venue.trim().charAt(0).toUpperCase() || "N";
 
   return (
@@ -184,8 +207,12 @@ export function Shell({ children }: { children: ReactNode }) {
           <Logo className="h-7 w-auto" />
         </Link>
         <div className="dash-venue">
-          <span className="dash-avatar" aria-hidden="true">
-            {initial}
+          <span className="dash-avatar overflow-hidden" aria-hidden="true">
+            {logoUrl ? (
+              <img src={logoUrl} alt="" className="h-full w-full object-cover" />
+            ) : (
+              initial
+            )}
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold leading-5">{venue}</p>
@@ -228,8 +255,12 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="min-w-0">
         <header className="dash-top" data-scrolled={scrolled || undefined}>
           <Link href="/dashboard" className="flex min-w-0 items-center gap-3">
-            <span className="dash-avatar dash-avatar-sm" aria-hidden="true">
-              {initial}
+            <span className="dash-avatar dash-avatar-sm overflow-hidden" aria-hidden="true">
+              {logoUrl ? (
+                <img src={logoUrl} alt="" className="h-full w-full object-cover" />
+              ) : (
+                initial
+              )}
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[15px] font-semibold leading-5">{venue}</span>
@@ -291,7 +322,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {allowed.map((g) => (
             <div key={g.title}>
               <p className="dash-group-title !mx-1">{g.title}</p>
-              <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+              <ul className="dash-menu">
                 {g.links.map((l) => {
                   const on = isActive(path, l.href);
                   return (
@@ -299,10 +330,13 @@ export function Shell({ children }: { children: ReactNode }) {
                       <Link
                         href={l.href}
                         aria-current={on ? "page" : undefined}
-                        className={`flex h-[84px] flex-col items-center justify-center gap-2 rounded-[20px] text-[13px] font-semibold transition-colors ${on ? "bg-scan text-white" : "bg-[rgba(11,31,51,0.045)] text-midnight active:bg-[rgba(11,31,51,0.09)]"}`}
+                        className="dash-menu-row"
                       >
-                        <l.icon size={22} />
-                        {l.label}
+                        <span className="dash-menu-icon">
+                          <l.icon size={18} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{l.label}</span>
+                        <IconChevronRight size={18} className="shrink-0 text-slate/60" />
                       </Link>
                     </li>
                   );

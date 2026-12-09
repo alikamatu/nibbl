@@ -116,9 +116,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: env(safe-area-inset-top, 0px) 16px 0;
-  background: rgba(246, 248, 251, 0.82);
-  -webkit-backdrop-filter: blur(20px) saturate(1.8);
-  backdrop-filter: blur(20px) saturate(1.8);
+  background: #f6f8fb;
   transition: box-shadow 0.3s;
 }
 .dash-top[data-scrolled="true"] {
@@ -141,10 +139,8 @@
   grid-auto-flow: column;
   height: calc(68px + var(--safe-b));
   padding: 6px 8px var(--safe-b);
-  background: rgba(255, 255, 255, 0.86);
+  background: #fff;
   box-shadow: 0 -1px 0 rgba(11, 31, 51, 0.06);
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
-  backdrop-filter: blur(24px) saturate(1.8);
 }
 @media (min-width: 1024px) {
   .dash-tabs {
@@ -270,6 +266,63 @@
 .dash-list > * + * {
   box-shadow: inset 0 1px 0 rgba(11, 31, 51, 0.06);
 }
+/* ---------- Grouped menu list (More sheet) ---------- */
+
+.dash-menu {
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(11, 31, 51, 0.04);
+}
+.dash-menu > li + li .dash-menu-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 60px;
+  height: 1px;
+  background: rgba(11, 31, 51, 0.07);
+}
+.dash-menu-row {
+  position: relative;
+  display: flex;
+  height: 56px;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  color: #0b1f33;
+  font-size: 16px;
+  font-weight: 500;
+  transition: background-color 0.2s;
+}
+.dash-menu-row:active {
+  background: rgba(11, 31, 51, 0.06);
+}
+.dash-menu-row:focus-visible {
+  outline: 2px solid #2e5bff;
+  outline-offset: -2px;
+  border-radius: 20px;
+}
+.dash-menu-row[aria-current="page"] {
+  color: #2e5bff;
+  font-weight: 600;
+}
+.dash-menu-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1f33;
+  box-shadow: 0 1px 2px rgba(11, 31, 51, 0.08);
+}
+.dash-menu-row[aria-current="page"] .dash-menu-icon {
+  background: #2e5bff;
+  color: #fff;
+  box-shadow: none;
+}
+
 .dash-row {
   display: flex;
   min-width: 0;

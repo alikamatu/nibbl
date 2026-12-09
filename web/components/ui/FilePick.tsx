@@ -6,6 +6,8 @@ import { buttonClass, type ButtonSize, type ButtonVariant } from "./Button";
 /** A file picker that looks like a button. The real input stays in the page for keyboard users. */
 export function FilePick({
   onPick,
+  onPickMany,
+  multiple,
   accept,
   children,
   variant = "soft",
@@ -14,7 +16,9 @@ export function FilePick({
   disabled,
   leading,
 }: {
-  onPick: (file: File) => void;
+  onPick?: (file: File) => void;
+  onPickMany?: (files: File[]) => void;
+  multiple?: boolean;
   accept?: string;
   children: ReactNode;
   variant?: ButtonVariant;
@@ -34,12 +38,16 @@ export function FilePick({
         ref={input}
         type="file"
         accept={accept}
+        multiple={multiple}
         className="u-sr"
         aria-label={label}
         disabled={disabled}
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onPick(f);
+          const list = e.target.files ? Array.from(e.target.files) : [];
+          if (list.length) {
+            if (onPickMany) onPickMany(list);
+            else if (onPick) onPick(list[0]);
+          }
           e.target.value = "";
         }}
       />

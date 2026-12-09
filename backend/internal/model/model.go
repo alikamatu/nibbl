@@ -87,6 +87,48 @@ type Restaurant struct {
 	StreakPercent    int                `bson:"streakPercent" json:"streakPercent"`
 	StreakVisits     int                `bson:"streakVisits" json:"streakVisits"`
 	CreatedAt        time.Time          `bson:"createdAt" json:"createdAt"`
+
+	// Profile, filled in during onboarding and editable in Settings.
+	LogoURL      string     `bson:"logoUrl,omitempty" json:"logoUrl,omitempty"`
+	LogoKey      string     `bson:"logoKey,omitempty" json:"-"`
+	CoverURL     string     `bson:"coverUrl,omitempty" json:"coverUrl,omitempty"`
+	CoverKey     string     `bson:"coverKey,omitempty" json:"-"`
+	Description  string     `bson:"description,omitempty" json:"description,omitempty"`
+	ContactEmail string     `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
+	WhatsApp     string     `bson:"whatsapp,omitempty" json:"whatsapp,omitempty"`
+	Website      string     `bson:"website,omitempty" json:"website,omitempty"`
+	MapsURL      string     `bson:"mapsUrl,omitempty" json:"mapsUrl,omitempty"`
+	Socials      Socials    `bson:"socials" json:"socials"`
+	Hours        []DayHours `bson:"hours" json:"hours"`
+	Onboarding   Onboarding `bson:"onboarding" json:"onboarding"`
+}
+
+// Socials holds full profile links, normalised from handles or URLs.
+type Socials struct {
+	Instagram string `bson:"instagram,omitempty" json:"instagram,omitempty"`
+	Facebook  string `bson:"facebook,omitempty" json:"facebook,omitempty"`
+	TikTok    string `bson:"tiktok,omitempty" json:"tiktok,omitempty"`
+	X         string `bson:"x,omitempty" json:"x,omitempty"`
+}
+
+// DayHours is one day of the week. Day 0 is Monday. Close earlier than Open
+// means the restaurant closes after midnight.
+type DayHours struct {
+	Day    int    `bson:"day" json:"day"`
+	Closed bool   `bson:"closed" json:"closed"`
+	Open   string `bson:"open,omitempty" json:"open,omitempty"`
+	Close  string `bson:"close,omitempty" json:"close,omitempty"`
+}
+
+// OnboardingSteps are the setup screens shown after signup, in order.
+var OnboardingSteps = []string{
+	"brand", "cover", "contact", "online", "hours", "bills", "tables", "menu", "staff",
+}
+
+// Onboarding records each setup step as "done" or "skipped".
+type Onboarding struct {
+	Steps       map[string]string `bson:"steps" json:"steps"`
+	CompletedAt *time.Time        `bson:"completedAt,omitempty" json:"completedAt,omitempty"`
 }
 
 type Branch struct {
@@ -129,9 +171,12 @@ type Category struct {
 }
 
 type ModOption struct {
-	ID    string `bson:"id" json:"id"`
-	Name  string `bson:"name" json:"name"`
-	Price int64  `bson:"price" json:"price"`
+	ID       string `bson:"id" json:"id"`
+	Name     string `bson:"name" json:"name"`
+	Price    int64  `bson:"price" json:"price"`
+	PhotoURL string `bson:"photoUrl,omitempty" json:"photoUrl,omitempty"`
+	PhotoKey string `bson:"photoKey,omitempty" json:"-"`
+	SoldOut  bool   `bson:"soldOut,omitempty" json:"soldOut,omitempty"`
 }
 
 type ModGroup struct {
@@ -142,6 +187,13 @@ type ModGroup struct {
 	Options  []ModOption `bson:"options" json:"options"`
 }
 
+// ItemPhoto is one gallery image for a menu item (first photo is the cover).
+type ItemPhoto struct {
+	ID  string `bson:"id" json:"id"`
+	URL string `bson:"url" json:"url"`
+	Key string `bson:"key,omitempty" json:"-"`
+}
+
 type Item struct {
 	ID           primitive.ObjectID `bson:"_id" json:"id"`
 	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
@@ -150,6 +202,8 @@ type Item struct {
 	Description  string             `bson:"description" json:"description"`
 	Price        int64              `bson:"price" json:"price"`
 	PhotoURL     string             `bson:"photoUrl" json:"photoUrl"`
+	PhotoKey     string             `bson:"photoKey,omitempty" json:"-"`
+	Photos       []ItemPhoto        `bson:"photos" json:"photos"`
 	SoldOut      bool               `bson:"soldOut" json:"soldOut"`
 	Modifiers    []ModGroup         `bson:"modifiers" json:"modifiers"`
 	Sort         int                `bson:"sort" json:"sort"`
@@ -168,6 +222,7 @@ type OrderLine struct {
 	ID        string             `bson:"id" json:"id"`
 	ItemID    primitive.ObjectID `bson:"itemId" json:"itemId"`
 	Name      string             `bson:"name" json:"name"`
+	PhotoURL  string             `bson:"photoUrl,omitempty" json:"photoUrl,omitempty"`
 	Qty       int                `bson:"qty" json:"qty"`
 	UnitPrice int64              `bson:"unitPrice" json:"unitPrice"`
 	Modifiers []Modifier         `bson:"modifiers" json:"modifiers"`
@@ -263,6 +318,11 @@ type Receipt struct {
 	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
 	RestaurantName string             `bson:"restaurantName" json:"restaurantName"`
 	Address        string             `bson:"address" json:"address"`
+	Phone          string             `bson:"phone,omitempty" json:"phone,omitempty"`
+	ContactEmail   string             `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
+	Website        string             `bson:"website,omitempty" json:"website,omitempty"`
+	LogoURL        string             `bson:"logoUrl,omitempty" json:"logoUrl,omitempty"`
+	LogoKey        string             `bson:"logoKey,omitempty" json:"-"`
 }
 
 type Coupon struct {
@@ -424,6 +484,19 @@ func (c *Cart) Normalize() {
 }
 
 func (i *Item) Normalize() {
+	if i.Photos == nil {
+		i.Photos = []ItemPhoto{}
+	}
+	if len(i.Photos) == 0 && i.PhotoURL != "" {
+		i.Photos = []ItemPhoto{{ID: "primary", URL: i.PhotoURL, Key: i.PhotoKey}}
+	}
+	if len(i.Photos) > 0 {
+		i.PhotoURL = i.Photos[0].URL
+		i.PhotoKey = i.Photos[0].Key
+	} else {
+		i.PhotoURL = ""
+		i.PhotoKey = ""
+	}
 	if i.Modifiers == nil {
 		i.Modifiers = []ModGroup{}
 	}
@@ -437,6 +510,12 @@ func (i *Item) Normalize() {
 func (r *Restaurant) Normalize() {
 	if r.QuietHours == nil {
 		r.QuietHours = []QuietWindow{}
+	}
+	if r.Hours == nil {
+		r.Hours = []DayHours{}
+	}
+	if r.Onboarding.Steps == nil {
+		r.Onboarding.Steps = map[string]string{}
 	}
 }
 

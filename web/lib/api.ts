@@ -11,8 +11,31 @@ export async function api<T>(
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   const res = await fetch(`${API}${path}`, { ...opts, headers, cache: "no-store" });
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error(data?.error || "That didn't go through. Please try again.");
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (!res.ok) {
+        if (res.status === 404) {
+          throw new Error(
+            `API route not found (${path}). Restart the backend API server if it was recently updated.`
+          );
+        }
+        throw new Error(`Server error (${res.status}). Please try again.`);
+      }
+      throw new Error("The server returned an unexpected response. Please try again.");
+    }
+  }
+  if (!res.ok) {
+    const msg =
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : res.status === 404
+          ? "We couldn't find that."
+          : "That didn't go through. Please try again.";
+    throw new Error(msg);
+  }
   return data as T;
 }
 

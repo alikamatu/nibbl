@@ -7,11 +7,16 @@ import { Alert, Skeleton } from "@/components/ui";
 import { IconDownload } from "@/components/ui/icons";
 import { api } from "@/lib/api";
 import { API, money, when } from "@/lib/format";
+import { cleanHost } from "@/lib/profile";
 
 type Receipt = {
   number: string;
   restaurantName: string;
   address: string;
+  phone?: string;
+  contactEmail?: string;
+  website?: string;
+  logoUrl?: string;
   tableLabel: string;
   createdAt: string;
   guestName: string;
@@ -68,13 +73,24 @@ export default function ReceiptPage() {
         ? "Paid with mobile money"
         : "Paid at table";
   const ccy = rec.currency || "GHS";
+  const contacts = [rec.phone, rec.contactEmail, cleanHost(rec.website)].filter(Boolean);
   return (
     <PlainPage tone="mist">
       <article className="rounded-[28px] bg-white px-5 py-8 shadow-[0_1px_2px_rgba(11,31,51,0.04),0_30px_80px_-40px_rgba(11,31,51,0.35)] sm:px-8">
+        {rec.logoUrl ? (
+          <img
+            src={rec.logoUrl}
+            alt={`${rec.restaurantName} logo`}
+            className="mx-auto mb-3 h-14 w-14 rounded-[16px] object-cover shadow-[var(--ui-shadow-1)]"
+          />
+        ) : null}
         <h1 className="text-center font-heading text-[28px] font-bold leading-tight tracking-tight">
           {rec.restaurantName}
         </h1>
-        <p className="text-center text-sm text-slate">{rec.address}</p>
+        {rec.address ? <p className="mt-1 text-center text-sm text-slate">{rec.address}</p> : null}
+        {contacts.length > 0 ? (
+          <p className="mt-0.5 text-center text-xs text-slate">{contacts.join(" · ")}</p>
+        ) : null}
         <hr className="my-4 border-dashed border-mist" />
         <div className="flex justify-between font-mono text-xs text-slate">
           <span>Receipt {rec.number}</span>

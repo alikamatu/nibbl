@@ -8,17 +8,20 @@ import { Alert, Button, Input, Sheet, useToast } from "@/components/ui";
 import { IconBell, IconCheck, IconChevronRight, IconPlus } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
 import { money } from "@/lib/format";
+import type { DayHours, Socials } from "@/lib/profile";
 import "./guest.css";
 
 export type Line = {
   id: string;
   itemId: string;
   name: string;
+  photoUrl?: string;
   qty: number;
   unitPrice: number;
   lineTotal: number;
   modifiers: { name: string; price: number; groupId?: string; optionId?: string }[];
 };
+export type ItemPhoto = { id: string; url: string };
 export type Item = {
   id: string;
   categoryId: string;
@@ -26,13 +29,20 @@ export type Item = {
   description: string;
   price: number;
   photoUrl: string;
+  photos?: ItemPhoto[];
   soldOut: boolean;
   modifiers: {
     id: string;
     name: string;
     required: boolean;
     max: number;
-    options: { id: string; name: string; price: number }[];
+    options: {
+      id: string;
+      name: string;
+      price: number;
+      photoUrl?: string;
+      soldOut?: boolean;
+    }[];
   }[];
 };
 export type MenuData = {
@@ -40,12 +50,23 @@ export type MenuData = {
     id: string;
     name: string;
     address: string;
+    phone?: string;
+    timezone?: string;
     currency?: string;
     googleReviewUrl?: string;
     serviceChargeBps: number;
     taxBps: number;
     taxLabel: string;
     welcomePercent: number;
+    logoUrl?: string;
+    coverUrl?: string;
+    description?: string;
+    contactEmail?: string;
+    whatsapp?: string;
+    website?: string;
+    mapsUrl?: string;
+    socials?: Socials;
+    hours?: DayHours[];
   };
   table: { id: string; label: string; token: string };
   categories: { id: string; name: string }[];
@@ -131,7 +152,17 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
         <div className="guest-col">
           <header className="guest-top" data-scrolled={scrolled || undefined}>
             <Link href={`/t/${token}`} className="flex min-w-0 items-center gap-2.5">
-              <Mark className="h-7 w-7 shrink-0" />
+              {data?.restaurant.logoUrl ? (
+                <img
+                  src={data.restaurant.logoUrl}
+                  alt=""
+                  width={28}
+                  height={28}
+                  className="h-7 w-7 shrink-0 rounded-[8px] object-cover shadow-[0_1px_2px_rgba(11,31,51,0.12)]"
+                />
+              ) : (
+                <Mark className="h-7 w-7 shrink-0" />
+              )}
               <span className="truncate text-[15px] font-semibold">
                 {data?.restaurant.name || "Nibbl"}
               </span>
@@ -293,12 +324,47 @@ export function Welcome() {
       setBusy(false);
     }
   }
+  const r = data.restaurant;
+  const brandHeader = (
+    <>
+      {r.coverUrl ? (
+        <div className="guest-cover">
+          <img src={r.coverUrl} alt="" decoding="async" fetchPriority="high" />
+        </div>
+      ) : null}
+      <div className={r.coverUrl ? "guest-brand-row" : "flex items-center gap-3 pt-2"}>
+        {r.logoUrl ? (
+          <img
+            src={r.logoUrl}
+            alt={`${r.name} logo`}
+            width={60}
+            height={60}
+            decoding="async"
+            fetchPriority="high"
+            className={
+              r.coverUrl
+                ? "h-[60px] w-[60px] shrink-0 rounded-[18px] bg-white object-cover shadow-[0_4px_16px_rgba(11,31,51,0.2)] ring-[3px] ring-[#f6f8fb]"
+                : "h-14 w-14 shrink-0 rounded-[16px] bg-white object-cover shadow-[var(--ui-shadow-1)]"
+            }
+          />
+        ) : null}
+        <div className="min-w-0">
+          <p className="label text-scan">{guest?.name ? "Welcome back" : data.table.label}</p>
+        </div>
+      </div>
+    </>
+  );
+
   if (guest?.name) {
     return (
-      <div className="pt-2">
-        <p className="label text-scan">Welcome back</p>
+      <div>
+        {brandHeader}
         <h1 className="guest-title mt-2">Hello again, {guest.name}.</h1>
-        <p className="mt-2 text-[17px] text-slate">The usual?</p>
+        {r.description ? (
+          <p className="mt-1.5 text-[15px] text-slate">{r.description}</p>
+        ) : (
+          <p className="mt-2 text-[17px] text-slate">The usual?</p>
+        )}
         {guest.streakUnlocked ? (
           <p className="mt-3 inline-flex rounded-full bg-lime px-3 py-1.5 text-sm font-semibold text-midnight">
             A bigger thank-you is saved for you.
@@ -308,9 +374,10 @@ export function Welcome() {
     );
   }
   return (
-    <div className="pt-2">
-      <p className="label text-scan">{data.table.label}</p>
-      <h1 className="guest-title mt-2">Welcome to {data.restaurant.name}.</h1>
+    <div>
+      {brandHeader}
+      <h1 className="guest-title mt-2">Welcome to {r.name}.</h1>
+      {r.description ? <p className="mt-2 text-[16px] text-slate">{r.description}</p> : null}
       <form onSubmit={recognise} className="mt-5 flex gap-2">
         <Input
           aria-label="Your phone number"

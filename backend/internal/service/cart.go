@@ -89,6 +89,9 @@ func (s *Service) priceLine(item model.Item, qty int, picks []ModPick, notes str
 			return model.OrderLine{}, E(400, "Too many options for "+g.Name+".")
 		}
 		for _, opt := range picked {
+			if opt.SoldOut {
+				return model.OrderLine{}, E(409, opt.Name+" is sold out for today.")
+			}
 			mods = append(mods, model.Modifier{GroupID: g.ID, Group: g.Name, OptionID: opt.ID, Name: opt.Name, Price: opt.Price})
 			modSum += opt.Price
 		}
@@ -101,10 +104,24 @@ func (s *Service) priceLine(item model.Item, qty int, picks []ModPick, notes str
 	if mods == nil {
 		mods = []model.Modifier{}
 	}
+	// Prefer the selected flavor/option photo in the cart when set, else the dish cover photo.
+	linePhoto := item.PhotoURL
+	for _, g := range item.Modifiers {
+		for _, opt := range g.Options {
+			if _, ok := chosen[g.ID+"/"+opt.ID]; ok && opt.PhotoURL != "" {
+				linePhoto = opt.PhotoURL
+				break
+			}
+		}
+		if linePhoto != item.PhotoURL {
+			break
+		}
+	}
 	return model.OrderLine{
 		ID:        primitive.NewObjectID().Hex(),
 		ItemID:    item.ID,
 		Name:      item.Name,
+		PhotoURL:  linePhoto,
 		Qty:       qty,
 		UnitPrice: item.Price,
 		Modifiers: mods,

@@ -37,11 +37,17 @@ func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins: []string{s.Cfg.CORSOrigin, "http://localhost:3000", "http://127.0.0.1:3000"},
+		AllowedOrigins: allowedOrigins(s.Cfg.CORSOrigin),
 		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders: []string{"Authorization", "Content-Type"},
 		MaxAge:         300,
 	}))
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 404, map[string]string{"error": "We couldn't find that endpoint."})
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 405, map[string]string{"error": "That action isn't allowed here."})
+	})
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok"})
 	})
@@ -98,6 +104,11 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/api/items", s.saveItem)
 		r.Patch("/api/items/{id}", s.saveItem)
 		r.Post("/api/items/{id}/photo", s.itemPhoto)
+		r.Post("/api/items/{id}/photos", s.addItemPhoto)
+		r.Delete("/api/items/{id}/photos/{photoID}", s.deleteItemPhoto)
+		r.Post("/api/items/{id}/photos/{photoID}/primary", s.setPrimaryItemPhoto)
+		r.Post("/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", s.setOptionPhoto)
+		r.Delete("/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", s.deleteOptionPhoto)
 		r.Get("/api/tables", s.listTables)
 		r.Post("/api/tables", s.saveTable)
 		r.Patch("/api/tables/{id}", s.saveTable)
@@ -133,6 +144,11 @@ func (s *Server) Handler() http.Handler {
 		r.Patch("/api/branches/{id}", s.saveBranch)
 		r.Get("/api/settings", s.getSettings)
 		r.Put("/api/settings", s.putSettings)
+		r.Patch("/api/profile", s.patchProfile)
+		r.Post("/api/profile/{kind}", s.brandImage)
+		r.Delete("/api/profile/{kind}", s.removeBrandImage)
+		r.Put("/api/onboarding/{step}", s.onboardingStep)
+		r.Post("/api/tables/bulk", s.addTables)
 	})
 	return r
 }
@@ -661,27 +677,95 @@ func (s *Server) itemPhoto(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "That photo didn't come through. Try a smaller one."})
-		return
-	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "Choose a photo to upload."})
+	f, ok := readUploadFile(w, r)
+	if !ok {
 		return
 	}
 	defer f.Close()
-	ext := strings.ToLower(hdr.Filename)
-	switch {
-	case strings.HasSuffix(ext, ".png"):
-		ext = ".png"
-	case strings.HasSuffix(ext, ".webp"):
-		ext = ".webp"
-	default:
-		ext = ".jpg"
-	}
-	out, err := s.Svc.SetItemPhoto(r.Context(), s.actor(r), id, f, ext)
+	out, err := s.Svc.SetItemPhoto(r.Context(), s.actor(r), id, f, "")
 	s.ok(w, out, err)
+}
+
+func (s *Server) addItemPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	f, ok := readUploadFile(w, r)
+	if !ok {
+		return
+	}
+	defer f.Close()
+	out, err := s.Svc.AddItemPhoto(r.Context(), s.actor(r), id, f)
+	s.ok(w, out, err)
+}
+
+func (s *Server) deleteItemPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.DeleteItemPhoto(r.Context(), s.actor(r), id, chi.URLParam(r, "photoID"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) setPrimaryItemPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.SetPrimaryItemPhoto(r.Context(), s.actor(r), id, chi.URLParam(r, "photoID"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) setOptionPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	f, ok := readUploadFile(w, r)
+	if !ok {
+		return
+	}
+	defer f.Close()
+	out, err := s.Svc.SetOptionPhoto(
+		r.Context(),
+		s.actor(r),
+		id,
+		chi.URLParam(r, "groupID"),
+		chi.URLParam(r, "optionID"),
+		f,
+	)
+	s.ok(w, out, err)
+}
+
+func (s *Server) deleteOptionPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.DeleteOptionPhoto(
+		r.Context(),
+		s.actor(r),
+		id,
+		chi.URLParam(r, "groupID"),
+		chi.URLParam(r, "optionID"),
+	)
+	s.ok(w, out, err)
+}
+
+func readUploadFile(w http.ResponseWriter, r *http.Request) (io.ReadCloser, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxBrandImage+(1<<20))
+	if err := r.ParseMultipartForm(service.MaxBrandImage + (1 << 20)); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That photo is over 8 MB. Try a smaller one."})
+		return nil, false
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Choose a photo to upload."})
+		return nil, false
+	}
+	return f, true
 }
 
 func (s *Server) listTables(w http.ResponseWriter, r *http.Request) {
@@ -1019,6 +1103,70 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, out, err)
 }
 
+func (s *Server) patchProfile(w http.ResponseWriter, r *http.Request) {
+	var in service.ProfileInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.UpdateProfile(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) brandImage(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxBrandImage+(1<<20))
+	if err := r.ParseMultipartForm(service.MaxBrandImage + (1 << 20)); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That photo is over 8 MB. Try a smaller one."})
+		return
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Choose a photo to upload."})
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, service.MaxBrandImage+1))
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That photo didn't come through. Try again."})
+		return
+	}
+	out, err := s.Svc.SetBrandImage(r.Context(), s.actor(r), chi.URLParam(r, "kind"), data)
+	s.ok(w, out, err)
+}
+
+func (s *Server) removeBrandImage(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.RemoveBrandImage(r.Context(), s.actor(r), chi.URLParam(r, "kind"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) onboardingStep(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		State string `json:"state"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.MarkOnboarding(r.Context(), s.actor(r), chi.URLParam(r, "step"), in.State)
+	s.ok(w, out, err)
+}
+
+func (s *Server) addTables(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		BranchID string `json:"branchId"`
+		Count    int    `json:"count"`
+		Seats    int    `json:"seats"`
+	}
+	_ = readJSON(r, &in)
+	var bid primitive.ObjectID
+	if in.BranchID != "" {
+		var err error
+		if bid, err = primitive.ObjectIDFromHex(in.BranchID); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "Choose a branch."})
+			return
+		}
+	}
+	out, err := s.Svc.AddTables(r.Context(), s.actor(r), bid, in.Count, in.Seats)
+	s.ok(w, out, err)
+}
+
 func (s *Server) receiptsByPhone(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Svc.ReceiptsByPhone(r.Context(), r.URL.Query().Get("phone"))
 	s.ok(w, out, err)
@@ -1079,11 +1227,17 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(chi.URLParam(r, "*"), "/")
 	body, ct, err := s.Svc.Store.Open(r.Context(), key)
 	if err != nil {
-		http.NotFound(w, r)
+		writeJSON(w, 404, map[string]string{"error": "We couldn't find that file."})
 		return
 	}
 	defer body.Close()
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(ct, "image/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
 	_, _ = io.Copy(w, body)
 }
 
@@ -1187,6 +1341,26 @@ func oid(w http.ResponseWriter, raw string) (primitive.ObjectID, bool) {
 		return id, false
 	}
 	return id, true
+}
+
+func allowedOrigins(raw string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(o string) {
+		o = strings.TrimRight(strings.TrimSpace(o), "/")
+		if o != "" && !seen[o] {
+			seen[o] = true
+			out = append(out, o)
+		}
+	}
+	for _, part := range strings.Split(raw, ",") {
+		add(part)
+	}
+	add("http://localhost:3000")
+	add("http://127.0.0.1:3000")
+	add("http://localhost:3100")
+	add("http://127.0.0.1:3100")
+	return out
 }
 
 func parseRange(r *http.Request) (time.Time, time.Time) {

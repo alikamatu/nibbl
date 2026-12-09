@@ -42,7 +42,7 @@ export function SignupForm() {
     setBusy(true);
     try {
       saveSession(await auth.signup(form));
-      router.push("/dashboard");
+      router.push("/onboarding");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "That didn't go through. Please try again.");
       setBusy(false);

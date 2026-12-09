@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PageHeader, errText, staffApi, useCurrency, useStaff } from "@/components/dash/Shell";
+import { SetupCard } from "@/components/dash/SetupCard";
 import { Alert, Badge, Button, EmptyState, Segmented, Skeleton, useToast } from "@/components/ui";
 import { IconOrders } from "@/components/ui/icons";
 import { API, money, when } from "@/lib/format";
@@ -96,6 +97,7 @@ export default function OrdersPage() {
 
   return (
     <>
+      <SetupCard />
       <PageHeader
         eyebrow={
           <Badge tone="green" live className="normal-case tracking-normal">
@@ -169,11 +171,11 @@ export default function OrdersPage() {
           })}
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="u-surface dash-list" aria-label="Orders">
           {orders.map((o) => (
-            <Ticket key={o.id} o={o} {...ticketProps} />
+            <OrderRow key={o.id} o={o} {...ticketProps} />
           ))}
-        </div>
+        </ul>
       )}
     </>
   );
@@ -189,16 +191,90 @@ type TicketProps = {
   paid: (o: Order) => void;
 };
 
+function nextStep(o: Order, role?: string): Col | null {
+  if (o.status === "new" && role !== "waiter") return "preparing";
+  if (o.status === "preparing" && role !== "waiter") return "ready";
+  if (o.status === "ready" && role !== "kitchen") return "served";
+  return null;
+}
+
+const stepLabel = (c: Col) => (c === "preparing" ? "Start" : c === "ready" ? "Ready" : "Served");
+
+function Actions({
+  o,
+  role,
+  busy,
+  move,
+  paid,
+  className = "",
+}: Omit<TicketProps, "view" | "currency"> & { className?: string }) {
+  const next = nextStep(o, role);
+  const canPay = o.paymentStatus !== "paid" && role !== "kitchen";
+  if (!next && !canPay) return null;
+  return (
+    <div className={`grid grid-cols-2 gap-2 ${className}`}>
+      {next ? (
+        <Button
+          size="sm"
+          variant={next === "served" ? "dark" : "primary"}
+          loading={busy === o.id + next}
+          onClick={() => move(o, next)}
+          className={canPay ? "" : "col-span-2"}
+        >
+          {stepLabel(next)}
+        </Button>
+      ) : null}
+      {canPay ? (
+        <Button
+          size="sm"
+          variant="soft"
+          loading={busy === o.id + "paid"}
+          onClick={() => paid(o)}
+          className={next ? "" : "col-span-2"}
+        >
+          Mark paid
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** One order as a list row: table, time and items, then status, total and actions. */
+function OrderRow({ o, role, currency, busy, move, paid }: TicketProps) {
+  const items = o.lines.map((l) => `${l.qty}× ${l.name}`).join(", ");
+  return (
+    <li className="dash-row flex-wrap sm:flex-nowrap">
+      <div className="min-w-0 flex-1 basis-[calc(100%-120px)] sm:basis-auto">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <p className="truncate font-heading text-base font-bold tracking-tight">{o.tableLabel}</p>
+          <p className="shrink-0 text-[13px] text-slate">{when(o.createdAt)}</p>
+        </div>
+        <p className="mt-0.5 truncate text-sm text-slate" title={items}>
+          {items}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1.5 sm:order-last sm:w-[110px]">
+        <span className="money text-sm font-semibold">{money(o.total, currency)}</span>
+      </div>
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+        <Badge tone={colTone[o.status as Col]}>{colName[o.status as Col]}</Badge>
+        <Badge tone={payTone(o.paymentStatus)} dot>
+          {payName(o.paymentStatus)}
+        </Badge>
+        <Actions
+          o={o}
+          role={role}
+          busy={busy}
+          move={move}
+          paid={paid}
+          className="ml-auto w-full sm:w-[220px]"
+        />
+      </div>
+    </li>
+  );
+}
+
 function Ticket({ o, role, view, currency, busy, move, paid }: TicketProps) {
-  const next: Col | null =
-    o.status === "new" && role !== "waiter"
-      ? "preparing"
-      : o.status === "preparing" && role !== "waiter"
-        ? "ready"
-        : o.status === "ready" && role !== "kitchen"
-          ? "served"
-          : null;
-  const nextLabel = next === "preparing" ? "Start" : next === "ready" ? "Ready" : "Served";
   return (
     <article className="dash-ticket">
       <div className="flex items-start justify-between gap-3">
@@ -228,32 +304,7 @@ function Ticket({ o, role, view, currency, busy, move, paid }: TicketProps) {
           <Badge tone={colTone[o.status as Col]}>{colName[o.status as Col]}</Badge>
         ) : null}
       </div>
-      {next || (o.paymentStatus !== "paid" && role !== "kitchen") ? (
-        <div className="mt-4 grid grid-cols-2 gap-2">
-          {next ? (
-            <Button
-              size="sm"
-              variant={next === "served" ? "dark" : "primary"}
-              loading={busy === o.id + next}
-              onClick={() => move(o, next)}
-              className={o.paymentStatus === "paid" || role === "kitchen" ? "col-span-2" : ""}
-            >
-              {nextLabel}
-            </Button>
-          ) : null}
-          {o.paymentStatus !== "paid" && role !== "kitchen" ? (
-            <Button
-              size="sm"
-              variant="soft"
-              loading={busy === o.id + "paid"}
-              onClick={() => paid(o)}
-              className={next ? "" : "col-span-2"}
-            >
-              Mark paid
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <Actions o={o} role={role} busy={busy} move={move} paid={paid} className="mt-4" />
     </article>
   );
 }

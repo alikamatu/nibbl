@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nibbl-menu/nibbl/internal/auth"
+	"github.com/nibbl-menu/nibbl/internal/media"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/pdf"
 	"go.mongodb.org/mongo-driver/bson"
@@ -28,6 +30,7 @@ type MenuPayload struct {
 
 func publicRestaurant(r model.Restaurant) model.Restaurant {
 	r.MessageCredits = 0
+	r.Onboarding = model.Onboarding{}
 	r.Normalize()
 	return r
 }
@@ -132,11 +135,12 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 		item := model.Item{
 			ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, CategoryID: catID,
 			Name: strings.TrimSpace(in.Name), Description: in.Description, Price: in.Price,
-			PhotoURL: in.PhotoURL, SoldOut: in.SoldOut, Modifiers: mods, Sort: in.Sort, Active: true,
+			PhotoURL: in.PhotoURL, Photos: []model.ItemPhoto{}, SoldOut: in.SoldOut, Modifiers: mods, Sort: in.Sort, Active: true,
 		}
 		if !in.Active && in.Name != "" {
 			item.Active = in.Active
 		}
+		item.Normalize()
 		_, err = s.c("items").InsertOne(ctx, item)
 		return item, err
 	}
@@ -148,9 +152,32 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 	if err != nil {
 		return item, err
 	}
-	photo := in.PhotoURL
-	if photo == "" {
-		photo = item.PhotoURL
+	item.Normalize()
+	// Preserve existing option photos by option ID so editing labels, prices, or
+	// sold-out toggles never wipes uploaded flavor photos.
+	oldOptPhotos := map[string]struct{ url, key string }{}
+	for _, g := range item.Modifiers {
+		for _, o := range g.Options {
+			if o.PhotoURL != "" || o.PhotoKey != "" {
+				oldOptPhotos[o.ID] = struct{ url, key string }{url: o.PhotoURL, key: o.PhotoKey}
+			}
+		}
+	}
+	keptOptIDs := map[string]bool{}
+	for gi := range mods {
+		for oi := range mods[gi].Options {
+			o := &mods[gi].Options[oi]
+			keptOptIDs[o.ID] = true
+			if prev, ok := oldOptPhotos[o.ID]; ok {
+				if o.PhotoURL == "" {
+					o.PhotoURL = prev.url
+				}
+				o.PhotoKey = prev.key
+			}
+		}
+	}
+	if in.PhotoURL != "" && len(item.Photos) == 0 {
+		item.Photos = []model.ItemPhoto{{ID: "primary", URL: in.PhotoURL}}
 	}
 	item.CategoryID = catID
 	item.Name = strings.TrimSpace(in.Name)
@@ -160,13 +187,22 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 	item.Modifiers = mods
 	item.Sort = in.Sort
 	item.Active = in.Active
-	item.PhotoURL = photo
-	_, err = s.c("items").ReplaceOne(ctx, bson.M{"_id": id}, item)
 	item.Normalize()
+	_, err = s.c("items").ReplaceOne(ctx, bson.M{"_id": id}, item)
+	if err == nil && s.Store != nil {
+		for optID, prev := range oldOptPhotos {
+			if !keptOptIDs[optID] && prev.key != "" {
+				_ = s.Store.Delete(ctx, prev.key)
+			}
+		}
+	}
 	return item, err
 }
 
-func (s *Service) SetItemPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, r io.Reader, ext string) (model.Item, error) {
+// MaxItemPhotos is the maximum number of gallery photos per menu item.
+const MaxItemPhotos = 6
+
+func (s *Service) SetItemPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, r io.Reader, _ string) (model.Item, error) {
 	if err := actor.Manage(); err != nil {
 		return model.Item{}, err
 	}
@@ -178,14 +214,243 @@ func (s *Service) SetItemPhoto(ctx context.Context, actor Actor, id primitive.Ob
 	if err != nil {
 		return item, err
 	}
-	key := "items/" + id.Hex() + ext
-	url, err := s.Store.Put(ctx, key, r, "image/"+strings.TrimPrefix(ext, "."))
+	item.Normalize()
+	raw, err := io.ReadAll(io.LimitReader(r, int64(media.Item.MaxBytes)+1))
+	if err != nil {
+		return item, E(400, "That photo didn't come through. Try again.")
+	}
+	opt, err := media.Optimize(raw, media.Item)
+	if err != nil {
+		return item, E(400, err.Error())
+	}
+	key := "items/" + item.RestaurantID.Hex() + "/" + id.Hex() + "-" + auth.RandomHex(6) + opt.Ext
+	url, err := s.Store.Put(ctx, key, bytes.NewReader(opt.Data), opt.ContentType)
 	if err != nil {
 		return item, err
 	}
-	item.PhotoURL = url
-	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{"photoUrl": url}})
+	photo := model.ItemPhoto{ID: auth.RandomHex(6), URL: url, Key: key}
+	oldKey := ""
+	if len(item.Photos) == 0 {
+		item.Photos = []model.ItemPhoto{photo}
+	} else {
+		oldKey = item.Photos[0].Key
+		item.Photos[0] = photo
+	}
+	item.Normalize()
+	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{
+		"photoUrl": item.PhotoURL,
+		"photoKey": item.PhotoKey,
+		"photos":   item.Photos,
+	}})
+	if err == nil && oldKey != "" && oldKey != key {
+		_ = s.Store.Delete(ctx, oldKey)
+	}
 	return item, err
+}
+
+// AddItemPhoto appends an optimized image to a menu item's gallery (up to MaxItemPhotos).
+func (s *Service) AddItemPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, r io.Reader) (model.Item, error) {
+	if err := actor.Manage(); err != nil {
+		return model.Item{}, err
+	}
+	var item model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&item)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return item, E(404, "We couldn't find that item.")
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Normalize()
+	if len(item.Photos) >= MaxItemPhotos {
+		return item, E(400, "You can add up to 6 photos per dish.")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, int64(media.Item.MaxBytes)+1))
+	if err != nil {
+		return item, E(400, "That photo didn't come through. Try again.")
+	}
+	opt, err := media.Optimize(raw, media.Item)
+	if err != nil {
+		return item, E(400, err.Error())
+	}
+	key := "items/" + item.RestaurantID.Hex() + "/" + id.Hex() + "-" + auth.RandomHex(6) + opt.Ext
+	url, err := s.Store.Put(ctx, key, bytes.NewReader(opt.Data), opt.ContentType)
+	if err != nil {
+		return item, err
+	}
+	item.Photos = append(item.Photos, model.ItemPhoto{ID: auth.RandomHex(6), URL: url, Key: key})
+	item.Normalize()
+	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{
+		"photoUrl": item.PhotoURL,
+		"photoKey": item.PhotoKey,
+		"photos":   item.Photos,
+	}})
+	return item, err
+}
+
+// DeleteItemPhoto removes one photo from an item's gallery and deletes its stored object.
+func (s *Service) DeleteItemPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, photoID string) (model.Item, error) {
+	if err := actor.Manage(); err != nil {
+		return model.Item{}, err
+	}
+	var item model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&item)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return item, E(404, "We couldn't find that item.")
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Normalize()
+	next := make([]model.ItemPhoto, 0, len(item.Photos))
+	removedKey := ""
+	found := false
+	for _, p := range item.Photos {
+		if p.ID == photoID {
+			found = true
+			removedKey = p.Key
+			continue
+		}
+		next = append(next, p)
+	}
+	if !found {
+		return item, E(404, "We couldn't find that photo.")
+	}
+	item.Photos = next
+	item.Normalize()
+	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{
+		"photoUrl": item.PhotoURL,
+		"photoKey": item.PhotoKey,
+		"photos":   item.Photos,
+	}})
+	if err == nil && removedKey != "" {
+		_ = s.Store.Delete(ctx, removedKey)
+	}
+	return item, err
+}
+
+// SetPrimaryItemPhoto moves a gallery photo to index 0 so it becomes the dish cover thumbnail.
+func (s *Service) SetPrimaryItemPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, photoID string) (model.Item, error) {
+	if err := actor.Manage(); err != nil {
+		return model.Item{}, err
+	}
+	var item model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&item)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return item, E(404, "We couldn't find that item.")
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Normalize()
+	idx := -1
+	for i, p := range item.Photos {
+		if p.ID == photoID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return item, E(404, "We couldn't find that photo.")
+	}
+	if idx > 0 {
+		picked := item.Photos[idx]
+		reordered := make([]model.ItemPhoto, 0, len(item.Photos))
+		reordered = append(reordered, picked)
+		reordered = append(reordered, item.Photos[:idx]...)
+		reordered = append(reordered, item.Photos[idx+1:]...)
+		item.Photos = reordered
+		item.Normalize()
+		_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{
+			"photoUrl": item.PhotoURL,
+			"photoKey": item.PhotoKey,
+			"photos":   item.Photos,
+		}})
+	}
+	return item, err
+}
+
+// SetOptionPhoto uploads and optimizes a flavor/modifier option photo.
+func (s *Service) SetOptionPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, groupID, optionID string, r io.Reader) (model.Item, error) {
+	if err := actor.Manage(); err != nil {
+		return model.Item{}, err
+	}
+	var item model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&item)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return item, E(404, "We couldn't find that item.")
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Normalize()
+	gi, oi := findOptionIndex(item.Modifiers, groupID, optionID)
+	if gi < 0 || oi < 0 {
+		return item, E(404, "We couldn't find that option.")
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, int64(media.Item.MaxBytes)+1))
+	if err != nil {
+		return item, E(400, "That photo didn't come through. Try again.")
+	}
+	opt, err := media.Optimize(raw, media.Item)
+	if err != nil {
+		return item, E(400, err.Error())
+	}
+	oldKey := item.Modifiers[gi].Options[oi].PhotoKey
+	key := "items/" + item.RestaurantID.Hex() + "/" + id.Hex() + "-opt-" + auth.RandomHex(6) + opt.Ext
+	url, err := s.Store.Put(ctx, key, bytes.NewReader(opt.Data), opt.ContentType)
+	if err != nil {
+		return item, err
+	}
+	item.Modifiers[gi].Options[oi].PhotoURL = url
+	item.Modifiers[gi].Options[oi].PhotoKey = key
+	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{"modifiers": item.Modifiers}})
+	if err == nil && oldKey != "" && oldKey != key {
+		_ = s.Store.Delete(ctx, oldKey)
+	}
+	return item, err
+}
+
+// DeleteOptionPhoto removes a flavor/modifier option photo and deletes its stored object.
+func (s *Service) DeleteOptionPhoto(ctx context.Context, actor Actor, id primitive.ObjectID, groupID, optionID string) (model.Item, error) {
+	if err := actor.Manage(); err != nil {
+		return model.Item{}, err
+	}
+	var item model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&item)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return item, E(404, "We couldn't find that item.")
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Normalize()
+	gi, oi := findOptionIndex(item.Modifiers, groupID, optionID)
+	if gi < 0 || oi < 0 {
+		return item, E(404, "We couldn't find that option.")
+	}
+	oldKey := item.Modifiers[gi].Options[oi].PhotoKey
+	item.Modifiers[gi].Options[oi].PhotoURL = ""
+	item.Modifiers[gi].Options[oi].PhotoKey = ""
+	_, err = s.c("items").UpdateByID(ctx, id, bson.M{"$set": bson.M{"modifiers": item.Modifiers}})
+	if err == nil && oldKey != "" {
+		_ = s.Store.Delete(ctx, oldKey)
+	}
+	return item, err
+}
+
+func findOptionIndex(groups []model.ModGroup, groupID, optionID string) (int, int) {
+	for gi, g := range groups {
+		if g.ID != groupID {
+			continue
+		}
+		for oi, o := range g.Options {
+			if o.ID == optionID {
+				return gi, oi
+			}
+		}
+	}
+	return -1, -1
 }
 
 func (s *Service) ListItems(ctx context.Context, actor Actor) ([]model.Item, error) {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { GuestFooter } from "@/components/guest/GuestFooter";
 import { UsualCard, Welcome, useGuest } from "@/components/guest/GuestFrame";
 import { Alert, ChipGroup, Skeleton } from "@/components/ui";
 import { IconImage, IconPlus } from "@/components/ui/icons";
@@ -54,7 +55,14 @@ export default function MenuPage() {
             <>
               <div className="guest-thumb">
                 {item.photoUrl ? (
-                  <img src={item.photoUrl} alt="" width={92} height={92} loading="lazy" />
+                  <img
+                    src={item.photoUrl}
+                    alt=""
+                    width={92}
+                    height={92}
+                    loading="lazy"
+                    decoding="async"
+                  />
                 ) : (
                   <IconImage size={24} />
                 )}
@@ -98,6 +106,7 @@ export default function MenuPage() {
           );
         })}
       </ul>
+      <GuestFooter />
     </div>
   );
 }

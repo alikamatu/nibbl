@@ -457,12 +457,10 @@
   z-index: 90;
   overflow: hidden;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.96);
+  background: #fff;
   box-shadow:
     0 0 0 1px rgba(11, 31, 51, 0.06),
     var(--ui-shadow-3);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
-  backdrop-filter: blur(20px) saturate(1.6);
   transform-origin: var(--origin, top center);
   animation: u-pop-in 0.32s var(--ui-ease);
 }
@@ -543,9 +541,7 @@
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgba(11, 31, 51, 0.36);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: rgba(11, 31, 51, 0.4);
   animation: u-fade 0.35s var(--ui-ease);
 }
 .u-scrim[data-closing="true"] {
@@ -1194,14 +1190,12 @@
   align-items: center;
   gap: 12px;
   border-radius: 20px;
-  background: rgba(11, 31, 51, 0.94);
+  background: #0b1f33;
   padding: 10px 10px 10px 16px;
   color: #fff;
   font-size: 15px;
   line-height: 21px;
   box-shadow: var(--ui-shadow-3);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
   pointer-events: auto;
   touch-action: pan-y;
   animation: u-toast-in 0.5s var(--ui-ease);

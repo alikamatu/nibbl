@@ -363,7 +363,7 @@ export function ComeBackVisual() {
   return (
     <div className="relative mx-auto h-[380px] w-full max-w-[440px]">
       <div data-reveal style={v({ "--d": "100ms" })} className="absolute left-0 top-2 w-[82%]">
-        <div className="rounded-[28px] bg-white/10 p-5 backdrop-blur">
+        <div className="rounded-[28px] bg-white/10 p-5">
           <p className="text-sm text-white/70">Olive &amp; Oak</p>
           <p className="mt-1 font-heading text-2xl font-bold tracking-tight text-white">
             Welcome back, Ama. The usual?

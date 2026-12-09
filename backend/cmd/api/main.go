@@ -37,6 +37,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("storage: %v", err)
 	}
+	if store.Driver() == "s3" {
+		log.Printf("storage: s3 (bucket=%s, public=%t)", cfg.S3Bucket, cfg.S3PublicBase != "")
+	} else {
+		log.Printf("storage: local (%s)", cfg.StoragePath)
+	}
 	hub := realtime.New()
 	if cfg.EnableChangeStreams {
 		realtime.Watch(ctx, database, hub)

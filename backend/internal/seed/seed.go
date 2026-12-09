@@ -69,6 +69,11 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 		WelcomeQuiet: true, ReceiptQR: true, MessageCredits: 180, OnlineFeeBps: 0,
 		WelcomePercent: 15, WelcomeMinSpend: 1000, WelcomeDays: 30,
 		StreakPercent: 25, StreakVisits: 3, CreatedAt: now.Add(-90 * 24 * time.Hour),
+		Description:  "Ghanaian kitchen and bar",
+		ContactEmail: "hello@oliveandoak.test",
+		Website:      "https://oliveandoak.example.com",
+		Hours:        demoHours(),
+		Onboarding:   onboarded(now),
 	}
 	main := model.Branch{ID: primitive.NewObjectID(), RestaurantID: olive.ID, Name: "Main", Address: "12 Market Street", CreatedAt: olive.CreatedAt}
 	river := model.Branch{ID: primitive.NewObjectID(), RestaurantID: olive.ID, Name: "Riverside", Address: "4 River Lane", CreatedAt: olive.CreatedAt}
@@ -305,6 +310,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 		ID: primitive.NewObjectID(), Name: "Harbour Counter", Slug: "harbour-counter", Plan: model.PlanStarter, Currency: "GHS",
 		Address: "8 Dock Road", Timezone: "UTC", ServiceChargeBps: 0, TaxBps: 0, TaxLabel: "Tax",
 		WelcomePercent: 10, WelcomeDays: 30, StreakVisits: 3, MessageCredits: 0, CreatedAt: now, QuietHours: []model.QuietWindow{},
+		Onboarding: onboarded(now),
 	}
 	hb := model.Branch{ID: primitive.NewObjectID(), RestaurantID: harbour.ID, Name: "Counter", Address: harbour.Address, CreatedAt: now}
 	hc := cat(harbour.ID, "Counter", 1)
@@ -384,4 +390,24 @@ func item(rest, category primitive.ObjectID, name, desc string, price int64, pho
 		ID: primitive.NewObjectID(), RestaurantID: rest, CategoryID: category, Name: name, Description: desc,
 		Price: price, PhotoURL: photo, SoldOut: sold, Modifiers: mods, Sort: sort, Active: true,
 	}
+}
+
+// onboarded marks a demo restaurant as already set up, so demo sign-ins go
+// straight to the dashboard.
+func onboarded(now time.Time) model.Onboarding {
+	steps := map[string]string{}
+	for _, k := range model.OnboardingSteps {
+		steps[k] = "done"
+	}
+	return model.Onboarding{Steps: steps, CompletedAt: &now}
+}
+
+// demoHours is 11:00 to 22:00 every day, and until midnight at the weekend.
+func demoHours() []model.DayHours {
+	out := make([]model.DayHours, 7)
+	for d := range out {
+		out[d] = model.DayHours{Day: d, Open: "11:00", Close: "22:00"}
+	}
+	out[4].Close, out[5].Close = "00:00", "00:00"
+	return out
 }

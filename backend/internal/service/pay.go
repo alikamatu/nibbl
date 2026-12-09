@@ -12,7 +12,6 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
 	"github.com/nibbl-menu/nibbl/internal/pay"
-	"github.com/nibbl-menu/nibbl/internal/pdf"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -340,6 +339,11 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		CreatedAt:      now,
 		RestaurantName: rest.Name,
 		Address:        rest.Address,
+		Phone:          rest.Phone,
+		ContactEmail:   rest.ContactEmail,
+		Website:        rest.Website,
+		LogoURL:        rest.LogoURL,
+		LogoKey:        rest.LogoKey,
 		Currency:       rest.Currency,
 	}
 	if rest.ReceiptQR {
@@ -408,7 +412,7 @@ func (s *Service) attachPDF(ctx context.Context, rec *model.Receipt) {
 	if s.Store == nil {
 		return
 	}
-	b, err := pdf.RenderReceipt(s.Cfg.FontDir, s.Cfg.BrandDir, *rec)
+	b, err := renderReceipt(ctx, s, *rec)
 	if err != nil {
 		log.Printf("receipt pdf: %v", err)
 		return

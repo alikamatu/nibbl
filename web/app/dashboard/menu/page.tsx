@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
+import { ItemEditorSheet, type MenuCat, type MenuItem } from "@/components/menu/ItemEditorSheet";
 import {
   Alert,
   Badge,
@@ -19,35 +20,25 @@ import {
 } from "@/components/ui";
 import { IconImage, IconMenuBook, IconPlus } from "@/components/ui/icons";
 import { money } from "@/lib/format";
-
-type Cat = { id: string; name: string; sort: number };
-type Item = {
-  id: string;
-  categoryId: string;
-  name: string;
-  description: string;
-  price: number;
-  soldOut: boolean;
-  photoUrl: string;
-  active: boolean;
-};
+import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
 
 export default function MenuManager() {
   const toast = useToast();
   const currency = useCurrency();
-  const [cats, setCats] = useState<Cat[]>([]);
-  const [items, setItems] = useState<Item[] | null>(null);
+  const [cats, setCats] = useState<MenuCat[]>([]);
+  const [items, setItems] = useState<MenuItem[] | null>(null);
   const [cat, setCat] = useState("");
   const [err, setErr] = useState("");
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<MenuItem | null>(null);
   const [form, setForm] = useState({ name: "", price: "", categoryId: "" });
   const [formErr, setFormErr] = useState<{ name?: string; price?: string }>({});
   const [busy, setBusy] = useState("");
 
   async function load() {
     const [c, i] = await Promise.all([
-      staffApi<Cat[]>("/api/categories"),
-      staffApi<Item[]>("/api/items"),
+      staffApi<MenuCat[]>("/api/categories"),
+      staffApi<MenuItem[]>("/api/items"),
     ]);
     setCats(c);
     setItems(i);
@@ -60,7 +51,7 @@ export default function MenuManager() {
     });
   }, []);
 
-  async function toggle(item: Item) {
+  async function toggle(item: MenuItem) {
     setBusy(item.id);
     try {
       await staffApi(`/api/items/${item.id}`, {
@@ -95,7 +86,7 @@ export default function MenuManager() {
     if (errs.name || errs.price) return;
     setBusy("add");
     try {
-      await staffApi("/api/items", {
+      const created = await staffApi<MenuItem>("/api/items", {
         method: "POST",
         body: JSON.stringify({
           categoryId: form.categoryId,
@@ -111,7 +102,8 @@ export default function MenuManager() {
       await load();
       setCat(form.categoryId);
       setAdding(false);
-      toast.success(`${form.name.trim()} is on the menu.`);
+      setEditing(created);
+      toast.success(`${form.name.trim()} is on the menu. Add photos or flavors now.`);
     } catch (e) {
       setFormErr({ name: errText(e) });
     } finally {
@@ -119,16 +111,24 @@ export default function MenuManager() {
     }
   }
 
-  async function photo(item: Item, file: File) {
-    if (file.size > 8 * 1024 * 1024)
-      return toast.error("That photo is over 8 MB. Try a smaller one.");
+  async function quickPhotos(item: MenuItem, files: File[]) {
+    if (!files.length) return;
     setBusy(item.id + "photo");
     try {
-      const body = new FormData();
-      body.append("file", file);
-      await staffApi(`/api/items/${item.id}/photo`, { method: "POST", body });
+      for (const file of files.slice(0, 6)) {
+        const optimized = await optimizeImageFile(file, {
+          minWidth: 64,
+          minHeight: 64,
+          maxWidth: 1000,
+          maxHeight: 1000,
+          quality: 0.82,
+        });
+        const body = new FormData();
+        body.append("file", optimized.blob, optimized.filename);
+        await staffApi(`/api/items/${item.id}/photos`, { method: "POST", body });
+      }
       await load();
-      toast.success(`New photo for ${item.name}.`);
+      toast.success(`Updated photos for ${item.name}.`);
     } catch (e) {
       toast.error(errText(e));
     } finally {
@@ -146,7 +146,7 @@ export default function MenuManager() {
         description={
           soldOut
             ? `${soldOut} ${soldOut === 1 ? "item is" : "items are"} sold out for today.`
-            : "Prices, photos and what's sold out for today. Changes show on every table at once."
+            : "Prices, photo galleries, flavors, and availability. Changes show on every table at once."
         }
         actions={
           <Button leading={<IconPlus size={18} />} onClick={openAdd} disabled={!cats.length}>
@@ -184,63 +184,93 @@ export default function MenuManager() {
             ) : undefined
           }
         >
-          Add a dish with its price. You can add a photo straight after.
+          Add a dish with its price. You can add photos and flavors straight after.
         </EmptyState>
       ) : (
         <ul className="u-surface dash-list overflow-hidden">
-          {shown.map((item) => (
-            <li key={item.id} className="dash-row flex-wrap sm:flex-nowrap">
-              <div className="flex min-w-0 flex-1 items-center gap-4">
-                <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-[rgba(11,31,51,0.05)] text-slate">
-                  {item.photoUrl ? (
-                    <img
-                      src={item.photoUrl}
-                      alt=""
-                      width={64}
-                      height={64}
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <IconImage size={22} />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate font-heading text-[17px] font-bold leading-6 tracking-tight">
-                    {item.name}
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <span className="money text-sm">{money(item.price, currency)}</span>
-                    {item.soldOut ? <Badge tone="red">Sold out</Badge> : null}
-                  </div>
-                </div>
-              </div>
-              <div className="flex w-full items-center justify-between gap-3 sm:w-auto sm:justify-end">
-                <FilePick
-                  accept="image/*"
-                  label={`Photo for ${item.name}`}
-                  leading={
-                    busy === item.id + "photo" ? (
-                      <span className="u-spinner" aria-hidden="true" />
-                    ) : (
-                      <IconImage size={18} />
-                    )
-                  }
-                  disabled={busy === item.id + "photo"}
-                  onPick={(f) => photo(item, f)}
+          {shown.map((item) => {
+            const photoCount = item.photos?.length || (item.photoUrl ? 1 : 0);
+            const optionCount = item.modifiers.reduce((n, g) => n + g.options.length, 0);
+            return (
+              <li key={item.id} className="dash-row flex-wrap sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => setEditing(item)}
+                  className="flex min-w-0 flex-1 items-center gap-4 text-left"
                 >
-                  {item.photoUrl ? "Change photo" : "Add photo"}
-                </FilePick>
-                <Switch
-                  label={<span className="text-sm font-medium">Available</span>}
-                  checked={!item.soldOut}
-                  disabled={busy === item.id}
-                  onChange={() => toggle(item)}
-                  className="shrink-0 gap-3"
-                />
-              </div>
-            </li>
-          ))}
+                  <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-[rgba(11,31,51,0.05)] text-slate">
+                    {item.photoUrl ? (
+                      <img
+                        src={item.photoUrl}
+                        alt=""
+                        width={64}
+                        height={64}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <IconImage size={22} />
+                    )}
+                    {photoCount > 1 ? (
+                      <span className="absolute bottom-1 right-1 rounded-full bg-midnight/85 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        {photoCount}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-heading text-[17px] font-bold leading-6 tracking-tight">
+                      {item.name}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      <span className="money text-sm">{money(item.price, currency)}</span>
+                      {optionCount > 0 ? (
+                        <Badge tone="blue">
+                          {optionCount} {optionCount === 1 ? "option" : "options"}
+                        </Badge>
+                      ) : null}
+                      {item.soldOut ? <Badge tone="red">Sold out</Badge> : null}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+                  <div className="flex items-center gap-2">
+                    <FilePick
+                      multiple
+                      accept={ACCEPTED_IMAGE_ATTR}
+                      label={`Photos for ${item.name}`}
+                      leading={
+                        busy === item.id + "photo" ? (
+                          <span className="u-spinner" aria-hidden="true" />
+                        ) : (
+                          <IconImage size={16} />
+                        )
+                      }
+                      disabled={busy === item.id + "photo"}
+                      onPickMany={(files) => quickPhotos(item, files)}
+                    >
+                      {photoCount ? "Add photos" : "Photos"}
+                    </FilePick>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="white"
+                      onClick={() => setEditing(item)}
+                    >
+                      Edit &amp; flavors
+                    </Button>
+                  </div>
+                  <Switch
+                    label={<span className="text-sm font-medium">Available</span>}
+                    checked={!item.soldOut}
+                    disabled={busy === item.id}
+                    onChange={() => toggle(item)}
+                    className="shrink-0 gap-3"
+                  />
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -283,6 +313,17 @@ export default function MenuManager() {
           </Button>
         </form>
       </Sheet>
+
+      <ItemEditorSheet
+        item={editing}
+        cats={cats}
+        currency={currency}
+        onClose={() => setEditing(null)}
+        onSaved={(updated) => {
+          setItems((prev) => (prev ? prev.map((x) => (x.id === updated.id ? updated : x)) : prev));
+          setEditing(updated);
+        }}
+      />
     </>
   );
 }

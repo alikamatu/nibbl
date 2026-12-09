@@ -101,32 +101,49 @@ export default function CartPage() {
       ) : (
         <>
           <ul className="u-surface dash-list mt-6 overflow-hidden">
-            {lines.map((l) => (
-              <li key={l.id} className="grid gap-3 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold leading-6">{l.name}</p>
-                    {l.modifiers?.length ? (
-                      <p className="text-[13px] leading-5 text-slate">
-                        {l.modifiers.map((m) => m.name).join(", ")}
-                      </p>
-                    ) : null}
+            {lines.map((l) => {
+              const thumb =
+                l.photoUrl || data.items.find((it) => it.id === l.itemId)?.photoUrl || "";
+              return (
+                <li key={l.id} className="grid gap-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      {thumb ? (
+                        <img
+                          src={thumb}
+                          alt=""
+                          width={52}
+                          height={52}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-[52px] w-[52px] shrink-0 rounded-[14px] bg-[#eef2f7] object-cover"
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <p className="font-semibold leading-6">{l.name}</p>
+                        {l.modifiers?.length ? (
+                          <p className="text-[13px] leading-5 text-slate">
+                            {l.modifiers.map((m) => m.name).join(", ")}
+                          </p>
+                        ) : null}
+                      </div>
+                    </div>
+                    <span className="money shrink-0 text-[15px] font-semibold">
+                      {money(l.lineTotal, cur)}
+                    </span>
                   </div>
-                  <span className="money shrink-0 text-[15px] font-semibold">
-                    {money(l.lineTotal, cur)}
-                  </span>
-                </div>
-                <Stepper
-                  size="sm"
-                  label={`Quantity of ${l.name}`}
-                  value={l.qty}
-                  min={0}
-                  max={20}
-                  busy={busy === l.id}
-                  onChange={(n) => qty(l.id, l.name, n)}
-                />
-              </li>
-            ))}
+                  <Stepper
+                    size="sm"
+                    label={`Quantity of ${l.name}`}
+                    value={l.qty}
+                    min={0}
+                    max={20}
+                    busy={busy === l.id}
+                    onChange={(n) => qty(l.id, l.name, n)}
+                  />
+                </li>
+              );
+            })}
           </ul>
 
           <div className="mt-6">

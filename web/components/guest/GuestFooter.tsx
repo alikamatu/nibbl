@@ -1,0 +1,104 @@
+"use client";
+
+import { useGuest } from "@/components/guest/GuestFrame";
+import { Badge } from "@/components/ui";
+import { IconExternal } from "@/components/ui/icons";
+import { DAY_SHORT, cleanHost, formatDayRange, openStatusNow, whatsappLink } from "@/lib/profile";
+
+export function GuestFooter() {
+  const { data } = useGuest();
+  const r = data?.restaurant;
+  if (!r) return null;
+
+  const hours = r.hours && r.hours.length === 7 ? r.hours : [];
+  const status = openStatusNow(hours, r.timezone);
+  const wa = whatsappLink(r.whatsapp);
+
+  const links: Array<{ label: string; href: string }> = [];
+  if (wa) links.push({ label: "WhatsApp", href: wa });
+  if (r.socials?.instagram) links.push({ label: "Instagram", href: r.socials.instagram });
+  if (r.socials?.facebook) links.push({ label: "Facebook", href: r.socials.facebook });
+  if (r.socials?.tiktok) links.push({ label: "TikTok", href: r.socials.tiktok });
+  if (r.socials?.x) links.push({ label: "X", href: r.socials.x });
+  if (r.website) links.push({ label: cleanHost(r.website) || "Website", href: r.website });
+  if (r.mapsUrl) links.push({ label: "Google Maps", href: r.mapsUrl });
+  if (r.googleReviewUrl) links.push({ label: "Leave a review", href: r.googleReviewUrl });
+
+  const hasContact = Boolean(r.address || r.phone || r.contactEmail);
+  if (!hours.length && !links.length && !hasContact) return null;
+
+  return (
+    <footer className="mt-10 grid gap-5 border-t border-[rgba(11,31,51,0.08)] pt-7">
+      {hours.length > 0 ? (
+        <section
+          aria-label="Opening hours"
+          className="rounded-[24px] bg-white p-5 shadow-[var(--ui-shadow-1)]"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-heading text-[16px] font-bold tracking-tight">Opening hours</h2>
+            {status ? (
+              <Badge tone={status.isOpen ? "green" : "neutral"} dot>
+                {status.label}
+              </Badge>
+            ) : null}
+          </div>
+          <dl className="mt-3.5 grid gap-1.5 text-[14px]">
+            {hours.map((d) => {
+              const isToday = status?.todayIndex === d.day;
+              return (
+                <div
+                  key={d.day}
+                  className={`flex items-center justify-between gap-4 rounded-[10px] px-2.5 py-1 ${
+                    isToday ? "bg-[rgba(46,91,255,0.07)] font-semibold text-midnight" : "text-slate"
+                  }`}
+                >
+                  <dt>{DAY_SHORT[d.day]}</dt>
+                  <dd className="font-mono text-[13px]">{formatDayRange(d)}</dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+      ) : null}
+
+      {links.length > 0 ? (
+        <section aria-label="Links and socials" className="grid gap-2.5">
+          <p className="label text-slate">Find us online</p>
+          <div className="flex flex-wrap gap-2">
+            {links.map((l) => (
+              <a
+                key={l.label + l.href}
+                href={l.href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-[14px] font-semibold text-midnight shadow-[var(--ui-shadow-1)] transition hover:text-scan"
+              >
+                <span>{l.label}</span>
+                <IconExternal size={14} className="text-slate" />
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {hasContact ? (
+        <section aria-label="Contact details" className="grid gap-1 text-[14px] text-slate">
+          <p className="font-semibold text-midnight">{r.name}</p>
+          {r.address ? <p>{r.address}</p> : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {r.phone ? (
+              <a href={`tel:${r.phone.replace(/\s+/g, "")}`} className="hover:text-scan">
+                {r.phone}
+              </a>
+            ) : null}
+            {r.contactEmail ? (
+              <a href={`mailto:${r.contactEmail}`} className="hover:text-scan">
+                {r.contactEmail}
+              </a>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+    </footer>
+  );
+}

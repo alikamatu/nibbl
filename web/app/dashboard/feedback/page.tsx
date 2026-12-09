@@ -72,29 +72,35 @@ export default function FeedbackPage() {
           After paying, guests can rate their visit. Their notes land here.
         </EmptyState>
       ) : (
-        <ul className="u-stagger grid gap-3 md:grid-cols-2">
+        <ul className="u-surface dash-list overflow-hidden">
           {shown.map((n) => (
-            <li key={n.id} className="u-surface u-surface-pad grid gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex gap-0.5 text-[#f2a93b]" aria-label={`${n.rating} out of 5`}>
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <IconStar
-                      key={s}
-                      size={18}
-                      className={s <= n.rating ? "" : "text-[rgba(11,31,51,0.12)]"}
-                    />
-                  ))}
-                </span>
-                <Badge tone={n.private ? "red" : "green"} dot>
-                  {n.private ? "Needs a look" : "A kind word"}
-                </Badge>
+            <li key={n.id} className="dash-row items-start">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span
+                    className="flex gap-0.5 text-[#f2a93b]"
+                    role="img"
+                    aria-label={`${n.rating} out of 5`}
+                  >
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <IconStar
+                        key={s}
+                        size={15}
+                        className={s <= n.rating ? "" : "text-[rgba(11,31,51,0.12)]"}
+                      />
+                    ))}
+                  </span>
+                  <span className="text-[13px] text-slate">
+                    {n.guestName || "Guest"} · {n.tableLabel}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[15px] leading-[23px]">
+                  {n.comment ? `“${n.comment}”` : <span className="text-slate">No note.</span>}
+                </p>
               </div>
-              <p className="text-[16px] leading-[25px]">
-                {n.comment ? `“${n.comment}”` : <span className="text-slate">No note.</span>}
-              </p>
-              <p className="text-[13px] text-slate">
-                {n.guestName || "Guest"} · {n.tableLabel}
-              </p>
+              <Badge tone={n.private ? "red" : "green"} dot className="shrink-0">
+                {n.private ? "Needs a look" : "A kind word"}
+              </Badge>
             </li>
           ))}
         </ul>

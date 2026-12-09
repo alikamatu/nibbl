@@ -26,6 +26,8 @@ type Config struct {
 	S3AccessKey         string
 	S3SecretKey         string
 	S3PublicBase        string
+	S3ForcePathStyle    string
+	S3ACL               string
 	MessagingDriver     string
 	DevReturnOTP        bool
 	EnableChangeStreams bool
@@ -62,6 +64,8 @@ func Load() Config {
 		S3AccessKey:         env("S3_ACCESS_KEY", ""),
 		S3SecretKey:         env("S3_SECRET_KEY", ""),
 		S3PublicBase:        strings.TrimRight(env("S3_PUBLIC_BASE", ""), "/"),
+		S3ForcePathStyle:    env("S3_FORCE_PATH_STYLE", ""),
+		S3ACL:               env("S3_ACL", ""),
 		MessagingDriver:     env("MESSAGING_DRIVER", "log"),
 		DevReturnOTP:        env("DEV_RETURN_OTP", "true") == "true",
 		EnableChangeStreams: env("ENABLE_CHANGE_STREAMS", "false") == "true",

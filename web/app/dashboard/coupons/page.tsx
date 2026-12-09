@@ -133,7 +133,7 @@ export default function CouponsPage() {
         actions={
           <>
             <Button variant="white" loading={busy === "detect"} onClick={detect}>
-              Spot quiet hours
+              Quiet hours
             </Button>
             <Button
               leading={<IconPlus size={18} />}
@@ -189,22 +189,25 @@ export default function CouponsPage() {
       {codes.length === 0 ? (
         <p className="text-[15px] text-slate">Codes appear here once guests claim an offer.</p>
       ) : (
-        <ul className="u-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="u-surface dash-list overflow-hidden">
           {codes.map((c) => (
-            <li
-              key={c.id}
-              className="relative overflow-hidden rounded-[24px] bg-scan p-5 text-white"
-            >
-              <p className="text-[13px] text-white/75">A little something for next time</p>
-              <p className="mt-1 font-heading text-[28px] font-bold leading-tight tracking-tight">
-                {c.offer}
-              </p>
-              <p className="mt-4 inline-block rounded-xl bg-white/15 px-3 py-1.5 font-mono text-[15px] tracking-wider">
-                {c.code}
-              </p>
-              <p className="mt-3 text-[13px] text-white/75">
-                {c.terms} · <span className="capitalize">{c.status}</span>
-              </p>
+            <li key={c.id} className="dash-row">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{c.offer}</p>
+                <p className="truncate text-[13px] text-slate">{c.terms}</p>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="rounded-lg bg-[rgba(11,31,51,0.05)] px-2.5 py-1 font-mono text-[13px] tracking-wider">
+                  {c.code}
+                </span>
+                <Badge
+                  tone={
+                    c.status === "redeemed" ? "green" : c.status === "reserved" ? "amber" : "blue"
+                  }
+                >
+                  <span className="capitalize">{c.status}</span>
+                </Badge>
+              </div>
             </li>
           ))}
         </ul>

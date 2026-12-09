@@ -161,6 +161,7 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 		Timezone: "UTC", Currency: currency, TaxLabel: "Tax",
 		WelcomePercent: 10, WelcomeDays: 30, StreakVisits: 3,
 		QuietHours: []model.QuietWindow{}, CreatedAt: now,
+		Hours: []model.DayHours{}, Onboarding: model.Onboarding{Steps: map[string]string{}},
 	}
 	branch := model.Branch{ID: primitive.NewObjectID(), RestaurantID: rest.ID, Name: "Main", CreatedAt: now}
 	owner := model.Staff{
