@@ -2,7 +2,10 @@ import { API } from "./format";
 
 export type ID = string;
 
-export async function api<T>(path: string, opts: RequestInit & { token?: string } = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  opts: RequestInit & { token?: string } = {}
+): Promise<T> {
   const headers: Record<string, string> = { ...(opts.headers as Record<string, string>) };
   if (opts.body && !(opts.body instanceof FormData)) headers["Content-Type"] = "application/json";
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
@@ -30,5 +33,9 @@ export function loadGuest(table: string): { token: string; name: string } | null
   if (typeof window === "undefined") return null;
   const raw = localStorage.getItem(guestKey(table));
   if (!raw) return null;
-  try { return JSON.parse(raw); } catch { return null; }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }

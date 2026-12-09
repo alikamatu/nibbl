@@ -12,11 +12,11 @@ import (
 
 func TestSlugify(t *testing.T) {
 	cases := map[string]string{
-		"Olive & Oak":       "olive-oak",
+		"Olive & Oak":        "olive-oak",
 		"  Harbour Counter ": "harbour-counter",
-		"Café Río":          "cafe-rio",
-		"!!!":               "restaurant",
-		"Mama's Kitchen #2": "mama-s-kitchen-2",
+		"Café Río":           "cafe-rio",
+		"!!!":                "restaurant",
+		"Mama's Kitchen #2":  "mama-s-kitchen-2",
 	}
 	for in, want := range cases {
 		if got := Slugify(in); got != want {

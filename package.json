@@ -1,0 +1,37 @@
+{
+  "name": "nibbl",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nibbl QR menu, table ordering, payments, and guest retention monorepo",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:web": "pnpm --filter @nibbl/web dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "lint:fix": "turbo run lint:fix",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "go:fmt": "gofmt -s -w backend",
+    "go:fmt:check": "test -z \"$(gofmt -s -l backend)\"",
+    "go:vet": "cd backend && go vet ./...",
+    "go:test": "cd backend && go test -race ./...",
+    "go:lint": "cd backend && (command -v golangci-lint >/dev/null 2>&1 && golangci-lint run || go vet ./...)",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm go:fmt:check && pnpm go:vet",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.8.0",
+    "@commitlint/config-conventional": "^19.8.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.5.0",
+    "prettier": "^3.5.3",
+    "turbo": "^2.4.4"
+  }
+}

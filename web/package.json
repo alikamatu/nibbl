@@ -1,10 +1,15 @@
 {
-  "name": "nibbl-web",
+  "name": "@nibbl/web",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000"
+    "start": "next start -p 3000",
+    "lint": "next lint",
+    "lint:fix": "next lint --fix",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf .next out tsconfig.tsbuildinfo"
   },
   "dependencies": {
     "next": "14.2.15",
@@ -12,10 +17,13 @@
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@nibbl/eslint-config": "workspace:*",
+    "@nibbl/typescript-config": "workspace:*",
     "@types/node": "20.16.5",
     "@types/react": "18.3.5",
     "@types/react-dom": "18.3.0",
     "autoprefixer": "10.4.20",
+    "eslint": "^8.57.1",
     "postcss": "8.4.47",
     "tailwindcss": "3.4.13",
     "typescript": "5.6.2"

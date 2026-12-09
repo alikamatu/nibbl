@@ -1,0 +1,16 @@
+{
+  "name": "@nibbl/eslint-config",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "base.js",
+    "next.js"
+  ],
+  "dependencies": {
+    "eslint-config-next": "14.2.15",
+    "eslint-config-prettier": "^9.1.0"
+  },
+  "peerDependencies": {
+    "eslint": "^8.57.0"
+  }
+}

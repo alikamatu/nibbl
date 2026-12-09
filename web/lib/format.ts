@@ -29,7 +29,12 @@ export function money(cents: number | undefined | null, currency = "GHS") {
 export function when(iso?: string) {
   if (!iso) return "";
   const d = new Date(iso);
-  return d.toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
