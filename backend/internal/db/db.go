@@ -67,6 +67,12 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 		{"waiter_calls", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}, {Key: "createdAt", Value: -1}}}}},
 		{"feedback", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
 		{"messages", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		{"password_resets", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "staffId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			// MongoDB removes a reset a day after it expires.
+			{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(86400)},
+		}},
 		{"otp_codes", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "destination", Value: 1}, {Key: "createdAt", Value: -1}}}}},
 	}
 	for _, s := range specs {

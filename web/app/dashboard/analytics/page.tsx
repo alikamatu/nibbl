@@ -46,8 +46,8 @@ export default function AnalyticsPage() {
               return (
                 <g key={h.hour}>
                   <rect x={i * 40 + 10} y={150 - bar} width={18} height={bar} rx={4} fill={isPeak ? "#C8F34D" : "#2E5BFF"} />
-                  <text x={i * 40 + 19} y={146 - bar} textAnchor="middle" fontSize="11" fill="#0B1F33" fontFamily="JetBrains Mono, monospace">{h.orders}</text>
-                  <text x={i * 40 + 19} y={176} textAnchor="middle" fontSize="11" fill="#5B6B7F" fontFamily="JetBrains Mono, monospace">{String(h.hour).padStart(2, "0")}</text>
+                  <text x={i * 40 + 19} y={146 - bar} textAnchor="middle" fontSize="11" fill="#0B1F33" fontFamily="var(--font-mono), monospace">{h.orders}</text>
+                  <text x={i * 40 + 19} y={176} textAnchor="middle" fontSize="11" fill="#5B6B7F" fontFamily="var(--font-mono), monospace">{String(h.hour).padStart(2, "0")}</text>
                 </g>
               );
             })}

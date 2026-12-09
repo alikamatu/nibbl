@@ -48,7 +48,13 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/ws", s.ws)
 	r.Get("/api/files/*", s.files)
 
-	r.Post("/api/auth/login", s.login)
+	r.Group(func(r chi.Router) {
+		r.Use(newRateLimiter(10, time.Minute).middleware)
+		r.Post("/api/auth/login", s.login)
+		r.Post("/api/auth/signup", s.signup)
+		r.Post("/api/auth/forgot", s.forgotPassword)
+		r.Post("/api/auth/reset", s.resetPassword)
+	})
 	r.Post("/api/webhooks/paystack", s.webhook)
 	r.Post("/api/payments/mock/complete", s.mockPay)
 	r.Get("/api/payments/status", s.payStatus)
@@ -164,6 +170,53 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Svc.Login(r.Context(), in.Email, in.Password)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
+	var in service.SignupInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.Signup(r.Context(), in)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.RequestPasswordReset(r.Context(), in.Email)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.ResetPassword(r.Context(), in.Token, in.Password)
 	if err != nil {
 		s.fail(w, err)
 		return
