@@ -179,8 +179,18 @@ func TestPlaceOrderSoldOutAndTotals(t *testing.T) {
 	if order.Subtotal != 1100 || order.ServiceCharge != 110 || order.Tax != 77 || order.Total != 1287 {
 		t.Fatalf("totals sub=%d service=%d tax=%d total=%d", order.Subtotal, order.ServiceCharge, order.Tax, order.Total)
 	}
-	if order.Status != model.OrderNew || order.PaymentStatus != model.PayUnpaid {
+	if order.Status != model.OrderAwaitingPayment || order.PaymentStatus != model.PayUnpaid {
 		t.Fatalf("status %s %s", order.Status, order.PaymentStatus)
+	}
+	// Unsettled orders must not appear on the kitchen board yet.
+	board, err := s.ListOrders(ctx, w.owner(), primitive.NilObjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range board {
+		if o.ID == order.ID {
+			t.Fatalf("unpaid order appeared on kitchen board before payment settlement")
+		}
 	}
 	cart, err := s.cartFor(ctx, TableContext{Table: w.table, Restaurant: w.rest, Branch: w.branch})
 	if err != nil || len(cart.Lines) != 0 {
@@ -203,8 +213,8 @@ func TestPayLaterThenCounterIsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.Order.PaymentStatus != model.PayLater || started.Receipt != nil {
-		t.Fatalf("pay later should not create a receipt: %+v", started)
+	if started.Order.Status != model.OrderNew || started.Order.PaymentStatus != model.PayLater || started.Receipt != nil {
+		t.Fatalf("pay later should promote order to new without creating a receipt: %+v", started)
 	}
 	paid, rec, err := s.MarkCounterPaid(ctx, w.waiter(), order.ID)
 	if err != nil {

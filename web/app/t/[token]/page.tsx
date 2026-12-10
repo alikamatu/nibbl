@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { GuestFooter } from "@/components/guest/GuestFooter";
-import { UsualCard, Welcome, useGuest } from "@/components/guest/GuestFrame";
+import { ActiveOrdersBanner, UsualCard, Welcome, useGuest } from "@/components/guest/GuestFrame";
 import { Alert, ChipGroup, Skeleton } from "@/components/ui";
 import { IconImage, IconPlus } from "@/components/ui/icons";
 import { money } from "@/lib/format";
@@ -35,6 +35,7 @@ export default function MenuPage() {
   return (
     <div>
       <Welcome />
+      <ActiveOrdersBanner />
       <UsualCard />
       {data.categories.length > 1 ? (
         <div className="guest-cats">

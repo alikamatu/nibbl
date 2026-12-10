@@ -2,6 +2,7 @@
 
 import { forwardRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { Alert, Button, Field as UField, Input, PasswordInput } from "@/components/ui";
+import { IconCheck } from "@/components/ui/icons";
 
 type FieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & {
   label: string;
@@ -83,4 +84,65 @@ export function FormAlert({
   const empty = !children || (Array.isArray(children) && children.every((c) => !c));
   if (empty) return null;
   return <Alert tone={tone}>{children}</Alert>;
+}
+
+/** Live checklist under a new password. The API applies the same rules and a common-password list. */
+export function PasswordRules({ value, email }: { value: string; email?: string }) {
+  const local = (email || "").split("@")[0].toLowerCase();
+  const rules = [
+    { ok: value.length >= 8, label: "At least 8 characters" },
+    {
+      ok: value.length > 0 && !(local.length >= 4 && value.toLowerCase().includes(local)),
+      label: "Doesn't contain your email",
+    },
+    {
+      ok: value.length >= 12 || passwordScore(value) >= 3,
+      label: "12+ characters or a mix of types is best",
+    },
+  ];
+  return (
+    <ul className="auth-rules" aria-label="Password rules">
+      {rules.map((r) => (
+        <li key={r.label} className="auth-rule" data-ok={r.ok}>
+          <span className="auth-rule-dot" aria-hidden="true">
+            <IconCheck size={11} />
+          </span>
+          <span>
+            {r.label}
+            <span className="u-sr">{r.ok ? " (done)" : " (not yet)"}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "Confirm password" with a live match message once both are typed. */
+export function ConfirmPasswordField({
+  against,
+  ...rest
+}: Omit<FieldProps, "type" | "label"> & { against: string; label?: string }) {
+  const value = typeof rest.value === "string" ? rest.value : "";
+  const state = value ? value === against : null;
+  return (
+    <UField label={rest.label || "Confirm password"} error={rest.error} id={rest.id}>
+      <PasswordInput
+        {...rest}
+        invalid={
+          rest.error || (state === false && value.length >= against.length) ? true : undefined
+        }
+      />
+      {state !== null && !rest.error ? (
+        <p className="auth-match" data-ok={state} aria-live="polite">
+          {state ? (
+            <>
+              <IconCheck size={14} /> Passwords match
+            </>
+          ) : value.length >= against.length ? (
+            "Passwords don't match yet"
+          ) : null}
+        </p>
+      ) : null}
+    </UField>
+  );
 }

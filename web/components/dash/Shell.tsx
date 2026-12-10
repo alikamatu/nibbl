@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Logo } from "@/components/Logo";
-import { Badge, Button, Sheet, useConfirm } from "@/components/ui";
+import { LiveAlertCenter, clearLiveAlertsStorage } from "@/components/dash/LiveAlertCenter";
+import { Badge, Button, EmptyState, Sheet, useConfirm } from "@/components/ui";
 import {
   IconBranches,
   IconCalls,
@@ -18,12 +19,16 @@ import {
   IconOrders,
   IconReceipt,
   IconSettings,
+  IconKey,
+  IconLock,
+  IconShield,
   IconStaff,
   IconTables,
   IconTicket,
   IconUsers,
 } from "@/components/ui/icons";
 import { api, staffToken } from "@/lib/api";
+import { saveAccess, useAccess } from "@/lib/rbac";
 import { syncCachedRestaurant, type RestaurantProfile } from "@/lib/profile";
 import "./dash.css";
 
@@ -39,41 +44,61 @@ export type Profile = {
   };
 };
 
-type Need = "all" | "floor" | "owner" | "manage" | "growth" | "pro";
-type NavLink = { href: string; label: string; need: Need; icon: ComponentType<{ size?: number }> };
+/** perm is what opening the tab needs (null: everyone); plan is the plan it's part of. */
+type NavLink = {
+  href: string;
+  label: string;
+  perm: string | null;
+  plan?: "growth" | "pro";
+  icon: ComponentType<{ size?: number }>;
+};
 
 const groups: { title: string; links: NavLink[] }[] = [
   {
     title: "Service",
     links: [
-      { href: "/dashboard", label: "Orders", need: "all", icon: IconOrders },
-      { href: "/dashboard/calls", label: "Calls", need: "floor", icon: IconCalls },
-      { href: "/dashboard/tables", label: "Tables", need: "floor", icon: IconTables },
-      { href: "/dashboard/receipts", label: "Receipts", need: "floor", icon: IconReceipt },
+      { href: "/dashboard", label: "Orders", perm: "orders.view", icon: IconOrders },
+      { href: "/dashboard/calls", label: "Calls", perm: "calls.view", icon: IconCalls },
+      { href: "/dashboard/tables", label: "Tables", perm: "tables.view", icon: IconTables },
+      { href: "/dashboard/receipts", label: "Receipts", perm: "receipts.view", icon: IconReceipt },
     ],
   },
   {
     title: "Menu & offers",
     links: [
-      { href: "/dashboard/menu", label: "Menu", need: "manage", icon: IconMenuBook },
-      { href: "/dashboard/coupons", label: "Coupons", need: "manage", icon: IconTicket },
+      { href: "/dashboard/menu", label: "Menu", perm: "menu.view", icon: IconMenuBook },
+      { href: "/dashboard/coupons", label: "Coupons", perm: "coupons.view", icon: IconTicket },
     ],
   },
   {
     title: "Guests",
     links: [
-      { href: "/dashboard/customers", label: "Customers", need: "manage", icon: IconUsers },
-      { href: "/dashboard/campaigns", label: "Campaigns", need: "growth", icon: IconMegaphone },
-      { href: "/dashboard/feedback", label: "Feedback", need: "manage", icon: IconChat },
-      { href: "/dashboard/analytics", label: "Analytics", need: "pro", icon: IconChart },
+      { href: "/dashboard/customers", label: "Customers", perm: "customers.view", icon: IconUsers },
+      {
+        href: "/dashboard/campaigns",
+        label: "Campaigns",
+        perm: "campaigns.view",
+        plan: "growth",
+        icon: IconMegaphone,
+      },
+      { href: "/dashboard/feedback", label: "Feedback", perm: "feedback.view", icon: IconChat },
+      {
+        href: "/dashboard/analytics",
+        label: "Analytics",
+        perm: "analytics.view",
+        plan: "pro",
+        icon: IconChart,
+      },
     ],
   },
   {
     title: "Business",
     links: [
-      { href: "/dashboard/branches", label: "Branches", need: "owner", icon: IconBranches },
-      { href: "/dashboard/staff", label: "Staff", need: "owner", icon: IconStaff },
-      { href: "/dashboard/settings", label: "Settings", need: "owner", icon: IconSettings },
+      { href: "/dashboard/branches", label: "Branches", perm: "branches.view", icon: IconBranches },
+      { href: "/dashboard/staff", label: "Staff", perm: "staff.view", icon: IconStaff },
+      { href: "/dashboard/roles", label: "Roles", perm: "roles.view", icon: IconKey },
+      { href: "/dashboard/settings", label: "Settings", perm: "settings.view", icon: IconSettings },
+      { href: "/dashboard/account", label: "Account", perm: null, icon: IconShield },
     ],
   },
 ];
@@ -87,12 +112,14 @@ const tabPriority = [
   "/dashboard/receipts",
 ];
 
-const roleName: Record<string, string> = {
-  owner: "Owner",
-  manager: "Manager",
-  waiter: "Waiter",
-  kitchen: "Kitchen",
-};
+/** The tab a path belongs to: the longest matching href. */
+function sectionFor(path: string) {
+  let best: NavLink | undefined;
+  for (const l of groups.flatMap((g) => g.links)) {
+    if (isActive(path, l.href) && (!best || l.href.length > best.href.length)) best = l;
+  }
+  return best;
+}
 
 export function useStaff() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -124,7 +151,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const profile = useStaff();
   const [more, setMore] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const role = profile?.staff.role || "";
+  const access = useAccess();
   const plan = profile?.restaurant.plan || "starter";
   const rank = plan === "pro" ? 3 : plan === "growth" ? 2 : 1;
 
@@ -134,8 +161,23 @@ export function Shell({ children }: { children: ReactNode }) {
       return;
     }
     // Keep the venue avatar, logo, name, and plan synced with the backend.
-    staffApi<{ restaurant: RestaurantProfile }>("/api/me")
-      .then((me) => syncCachedRestaurant(me.restaurant))
+    staffApi<{
+      restaurant: RestaurantProfile;
+      staff?: { emailVerified?: boolean };
+      role?: string;
+      roleName?: string;
+      permissions?: string[];
+    }>("/api/me")
+      .then((me) => {
+        // Unconfirmed emails finish signing up first.
+        if (me.staff && me.staff.emailVerified === false) {
+          router.replace("/verify-email");
+          return;
+        }
+        syncCachedRestaurant(me.restaurant);
+        // Access can change at any time: the server's answer wins.
+        saveAccess({ permissions: me.permissions ?? [], roleName: me.roleName, role: me.role });
+      })
       .catch(() => {
         /* non-blocking */
       });
@@ -160,21 +202,25 @@ export function Shell({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const perms = access.permissions;
   const allowed = useMemo(() => {
-    function allow(need: Need) {
-      if (!role) return need === "all";
-      if (role === "kitchen") return need === "all";
-      if (role === "waiter") return need === "all" || need === "floor";
-      if (need === "owner") return role === "owner";
-      if (need === "growth") return rank >= 2 && (role === "owner" || role === "manager");
-      if (need === "pro") return rank >= 3 && (role === "owner" || role === "manager");
-      if (need === "manage") return role === "owner" || role === "manager";
-      return true;
-    }
+    const allow = (l: NavLink) =>
+      (l.perm === null || perms.includes(l.perm)) &&
+      (!l.plan || rank >= (l.plan === "pro" ? 3 : 2));
     return groups
-      .map((g) => ({ ...g, links: g.links.filter((l) => allow(l.need)) }))
+      .map((g) => ({ ...g, links: g.links.filter(allow) }))
       .filter((g) => g.links.length);
-  }, [role, rank]);
+  }, [perms, rank]);
+
+  // A page the person can't open shows why instead of failing request by request.
+  // Plan limits are left to each page, which explains the upgrade.
+  const section = sectionFor(path);
+  const blocked = access.ready && !!section?.perm && !perms.includes(section.perm);
+  const home = allowed.flatMap((g) => g.links)[0]?.href;
+  useEffect(() => {
+    // The Orders board is the default landing page; send people without it to their first tab.
+    if (blocked && path === "/dashboard" && home && home !== "/dashboard") router.replace(home);
+  }, [blocked, path, home, router]);
 
   const flat = allowed.flatMap((g) => g.links);
   const tabs = tabPriority
@@ -193,6 +239,7 @@ export function Shell({ children }: { children: ReactNode }) {
     if (!ok) return;
     localStorage.removeItem("nibbl.staff.token");
     localStorage.removeItem("nibbl.staff.profile");
+    clearLiveAlertsStorage();
     router.replace("/login");
   }
 
@@ -202,6 +249,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="dash">
+      <LiveAlertCenter currency={profile?.restaurant.currency || "GHS"} />
       <aside className="dash-side" aria-label="Dashboard">
         <Link href="/dashboard" className="px-3 pt-1" aria-label="Nibbl dashboard home">
           <Logo className="h-7 w-auto" />
@@ -216,7 +264,9 @@ export function Shell({ children }: { children: ReactNode }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold leading-5">{venue}</p>
-            <p className="mt-0.5 text-[13px] leading-4 text-slate">{roleName[role] || "Staff"}</p>
+            <p className="mt-0.5 text-[13px] leading-4 text-slate">
+              {access.roleName || "Team member"}
+            </p>
           </div>
           <Badge tone={plan === "pro" ? "dark" : plan === "growth" ? "blue" : "neutral"}>
             <span className="capitalize">{plan}</span>
@@ -265,7 +315,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="min-w-0">
               <span className="block truncate text-[15px] font-semibold leading-5">{venue}</span>
               <span className="block text-[12px] capitalize leading-4 text-slate">
-                {roleName[role] || "Staff"} · {plan}
+                {access.roleName || "Team member"} · {plan}
               </span>
             </span>
           </Link>
@@ -282,7 +332,11 @@ export function Shell({ children }: { children: ReactNode }) {
 
         <main id="main" className="dash-main">
           <div key={path} className="dash-page u-enter">
-            {children}
+            {blocked ? (
+              <NoAccess section={section!.label} />
+            ) : access.ready || !section?.perm ? (
+              children
+            ) : null}
           </div>
         </main>
       </div>
@@ -406,4 +460,13 @@ export async function downloadFile(url: string, name: string) {
 /** The error text to show for a failed request. */
 export function errText(e: unknown) {
   return e instanceof Error ? e.message : "That didn't go through. Please try again.";
+}
+
+function NoAccess({ section }: { section: string }) {
+  return (
+    <EmptyState icon={<IconLock size={22} />} title={`You don't have access to ${section}`}>
+      Your role doesn&apos;t include this section. If you need it, ask the restaurant owner to
+      update your role.
+    </EmptyState>
+  );
 }

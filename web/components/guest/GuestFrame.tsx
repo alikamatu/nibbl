@@ -7,6 +7,7 @@ import { Mark } from "@/components/home/Visuals";
 import { Alert, Button, Input, Sheet, useToast } from "@/components/ui";
 import { IconBell, IconCheck, IconChevronRight, IconPlus } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
+import { buildGuestThemeVars, resolveBrandTheme, type BrandSurface } from "@/lib/brandTheme";
 import { money } from "@/lib/format";
 import type { DayHours, Socials } from "@/lib/profile";
 import "./guest.css";
@@ -45,6 +46,17 @@ export type Item = {
     }[];
   }[];
 };
+export type TableOrder = {
+  id: string;
+  number: string;
+  status: string;
+  paymentStatus: string;
+  total: number;
+  createdAt: string;
+  updatedAt?: string;
+  lines: Line[];
+};
+
 export type MenuData = {
   restaurant: {
     id: string;
@@ -60,6 +72,9 @@ export type MenuData = {
     welcomePercent: number;
     logoUrl?: string;
     coverUrl?: string;
+    brandColor?: string;
+    brandAccent?: string;
+    brandSurface?: BrandSurface;
     description?: string;
     contactEmail?: string;
     whatsapp?: string;
@@ -72,6 +87,7 @@ export type MenuData = {
   categories: { id: string; name: string }[];
   items: Item[];
   cart: { lines: Line[] };
+  orders?: TableOrder[];
   guest?: {
     id: string;
     name: string;
@@ -142,13 +158,20 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
   }, []);
 
   const count = data?.cart.lines.reduce((n, l) => n + l.qty, 0) || 0;
+  const tableOrders = data?.orders || [];
+  const activeOrders = tableOrders.filter(
+    (o) => o.status !== "served" || o.paymentStatus !== "paid"
+  );
   const onCart = path.endsWith("/cart");
+  const onOrder = path.includes("/order/");
   // The item page has its own add-to-order bar in the same spot.
   const onItem = path.includes("/item/");
+  const resolvedTheme = resolveBrandTheme(data?.restaurant);
+  const themeStyle = buildGuestThemeVars(data?.restaurant);
 
   return (
     <GuestCtx.Provider value={{ token, data, error, reload, guestToken }}>
-      <div className="guest">
+      <div className="guest" data-surface={resolvedTheme.surface} style={themeStyle}>
         <div className="guest-col">
           <header className="guest-top" data-scrolled={scrolled || undefined}>
             <Link href={`/t/${token}`} className="flex min-w-0 items-center gap-2.5">
@@ -168,7 +191,7 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
             <span
-              className="u-badge !h-8 !px-3 !text-[13px]"
+              className="u-badge guest-table-pill !h-8 !px-3 !text-[13px]"
               aria-label={`Table ${data?.table.label || ""}`}
             >
               {data?.table.label || "Table"}
@@ -181,16 +204,36 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
           </main>
           <nav className="guest-bar" aria-label="Table actions" hidden={onItem}>
             <CallButton token={token} />
-            {onCart ? (
+            {onCart || (onOrder && count === 0) ? (
               <Link href={`/t/${token}`} className="u-btn u-btn-dark u-btn-lg flex-[1.4]">
                 <span>Back to menu</span>
               </Link>
             ) : (
               <Link href={`/t/${token}/cart`} className="u-btn u-btn-primary u-btn-lg flex-[1.4]">
-                <span>{count ? "View order" : "Order"}</span>
+                <span>
+                  {count
+                    ? "View order"
+                    : activeOrders.some((o) => o.status === "awaiting_payment")
+                      ? "Finish payment"
+                      : activeOrders.length
+                        ? "Track order"
+                        : "Order"}
+                </span>
                 {count ? (
-                  <span key={count} className="guest-count u-bump" aria-label={`${count} items`}>
+                  <span
+                    key={`c-${count}`}
+                    className="guest-count u-bump"
+                    aria-label={`${count} items`}
+                  >
                     {count}
+                  </span>
+                ) : activeOrders.length ? (
+                  <span
+                    key={`o-${activeOrders.length}`}
+                    className="guest-count u-bump"
+                    aria-label={`${activeOrders.length} active orders`}
+                  >
+                    {activeOrders.length}
                   </span>
                 ) : null}
               </Link>
@@ -343,7 +386,7 @@ export function Welcome() {
             fetchPriority="high"
             className={
               r.coverUrl
-                ? "h-[60px] w-[60px] shrink-0 rounded-[18px] bg-white object-cover shadow-[0_4px_16px_rgba(11,31,51,0.2)] ring-[3px] ring-[#f6f8fb]"
+                ? "guest-logo-ring h-[60px] w-[60px] shrink-0 rounded-[18px] bg-white object-cover"
                 : "h-14 w-14 shrink-0 rounded-[16px] bg-white object-cover shadow-[var(--ui-shadow-1)]"
             }
           />
@@ -366,7 +409,7 @@ export function Welcome() {
           <p className="mt-2 text-[17px] text-slate">The usual?</p>
         )}
         {guest.streakUnlocked ? (
-          <p className="mt-3 inline-flex rounded-full bg-lime px-3 py-1.5 text-sm font-semibold text-midnight">
+          <p className="guest-table-pill mt-3 inline-flex rounded-full px-3 py-1.5 text-sm font-semibold">
             A bigger thank-you is saved for you.
           </p>
         ) : null}
@@ -403,6 +446,48 @@ export function Welcome() {
   );
 }
 
+export function ActiveOrdersBanner() {
+  const { data, token } = useGuest();
+  const orders = (data?.orders || []).filter(
+    (o) => o.status !== "served" || o.paymentStatus !== "paid"
+  );
+  if (!orders.length) return null;
+  const latest = orders[0];
+  const statusText: Record<string, string> = {
+    awaiting_payment: "Awaiting payment",
+    new: "Order received",
+    preparing: "Being prepared",
+    ready: "Ready to serve",
+    served: "Served",
+  };
+  const label = statusText[latest.status] || "Active order";
+  const href = orders.length === 1 ? `/t/${token}/order/${latest.id}` : `/t/${token}/cart`;
+  const awaiting = latest.status === "awaiting_payment";
+  const unpaid = latest.paymentStatus !== "paid";
+  return (
+    <Link
+      href={href}
+      className="guest-accent-card mt-5 flex items-center justify-between gap-3 rounded-[22px] px-4 py-3.5 transition active:scale-[0.99]"
+    >
+      <div className="min-w-0">
+        <p className="label guest-accent-kicker">
+          {orders.length > 1
+            ? `${orders.length} active orders at ${data?.table.label || "your table"}`
+            : `${latest.number || "Your order"} · ${label}`}
+        </p>
+        <p className="mt-0.5 truncate text-[14px] font-semibold">
+          {awaiting
+            ? `${money(latest.total, data?.restaurant.currency)} · Tap to pay and send order`
+            : unpaid
+              ? `${money(latest.total, data?.restaurant.currency)} · Tap to track or pay`
+              : `${money(latest.total, data?.restaurant.currency)} · Paid · Tap to view`}
+        </p>
+      </div>
+      <IconChevronRight size={18} className="shrink-0 opacity-80" />
+    </Link>
+  );
+}
+
 export function UsualCard() {
   const { data, token, reload, guestToken } = useGuest();
   const toast = useToast();
@@ -423,12 +508,12 @@ export function UsualCard() {
     }
   }
   return (
-    <section className="mt-6 overflow-hidden rounded-[28px] bg-midnight p-5 text-white">
-      <p className="label text-lime">The usual</p>
+    <section className="guest-accent-card mt-6 overflow-hidden rounded-[28px] p-5">
+      <p className="label guest-accent-kicker">The usual</p>
       <ul className="mt-3 grid gap-1 text-[16px]">
         {usual.map((l) => (
           <li key={l.id} className="flex gap-2">
-            <span className="w-6 shrink-0 font-mono text-[13px] leading-6 text-white/60">
+            <span className="guest-accent-muted w-6 shrink-0 font-mono text-[13px] leading-6">
               {l.qty}×
             </span>
             <span className="min-w-0">{l.name}</span>
@@ -437,7 +522,12 @@ export function UsualCard() {
       </ul>
       <div className="mt-4 flex items-center justify-between gap-3">
         <span className="money text-[15px]">{money(total, data?.restaurant.currency)}</span>
-        <Button variant="lime" loading={busy} onClick={add} leading={<IconPlus size={18} />}>
+        <Button
+          className="guest-accent-btn"
+          loading={busy}
+          onClick={add}
+          leading={<IconPlus size={18} />}
+        >
           Add to order
         </Button>
       </div>

@@ -16,11 +16,12 @@ const (
 	PlanGrowth  = "growth"
 	PlanPro     = "pro"
 
-	OrderNew       = "new"
-	OrderPreparing = "preparing"
-	OrderReady     = "ready"
-	OrderServed    = "served"
-	OrderCancelled = "cancelled"
+	OrderAwaitingPayment = "awaiting_payment"
+	OrderNew             = "new"
+	OrderPreparing       = "preparing"
+	OrderReady           = "ready"
+	OrderServed          = "served"
+	OrderCancelled       = "cancelled"
 
 	PayUnpaid  = "unpaid"
 	PayPending = "pending"
@@ -93,6 +94,9 @@ type Restaurant struct {
 	LogoKey      string     `bson:"logoKey,omitempty" json:"-"`
 	CoverURL     string     `bson:"coverUrl,omitempty" json:"coverUrl,omitempty"`
 	CoverKey     string     `bson:"coverKey,omitempty" json:"-"`
+	BrandColor   string     `bson:"brandColor,omitempty" json:"brandColor,omitempty"`
+	BrandAccent  string     `bson:"brandAccent,omitempty" json:"brandAccent,omitempty"`
+	BrandSurface string     `bson:"brandSurface,omitempty" json:"brandSurface,omitempty"`
 	Description  string     `bson:"description,omitempty" json:"description,omitempty"`
 	ContactEmail string     `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
 	WhatsApp     string     `bson:"whatsapp,omitempty" json:"whatsapp,omitempty"`
@@ -146,9 +150,47 @@ type Staff struct {
 	Name         string             `bson:"name" json:"name"`
 	Email        string             `bson:"email" json:"email"`
 	PasswordHash string             `bson:"passwordHash" json:"-"`
-	Role         string             `bson:"role" json:"role"`
-	Active       bool               `bson:"active" json:"active"`
+	// Role is a built-in role key (owner, manager, waiter, kitchen) or "custom",
+	// in which case RoleID names the restaurant's custom role.
+	Role      string             `bson:"role" json:"role"`
+	RoleID    primitive.ObjectID `bson:"roleId,omitempty" json:"roleId,omitempty"`
+	Active    bool               `bson:"active" json:"active"`
+	CreatedAt time.Time          `bson:"createdAt" json:"createdAt"`
+
+	// Account security and consent.
+	EmailVerified     bool       `bson:"emailVerified" json:"emailVerified"`
+	EmailVerifiedAt   *time.Time `bson:"emailVerifiedAt,omitempty" json:"emailVerifiedAt,omitempty"`
+	TermsAcceptedAt   *time.Time `bson:"termsAcceptedAt,omitempty" json:"termsAcceptedAt,omitempty"`
+	TermsVersion      string     `bson:"termsVersion,omitempty" json:"termsVersion,omitempty"`
+	Newsletter        bool       `bson:"newsletter" json:"newsletter"`
+	NewsletterAt      *time.Time `bson:"newsletterAt,omitempty" json:"newsletterAt,omitempty"`
+	PasswordChangedAt *time.Time `bson:"passwordChangedAt,omitempty" json:"passwordChangedAt,omitempty"`
+	// SessionVersion is in every sign-in token; raising it signs out every device.
+	SessionVersion int        `bson:"sessionVersion" json:"-"`
+	FailedLogins   int        `bson:"failedLogins,omitempty" json:"-"`
+	LockedUntil    *time.Time `bson:"lockedUntil,omitempty" json:"-"`
+
+	// Invitation lifecycle: new teammates choose their own password from an email link.
+	InvitePending bool               `bson:"invitePending,omitempty" json:"invitePending,omitempty"`
+	InvitedAt     *time.Time         `bson:"invitedAt,omitempty" json:"invitedAt,omitempty"`
+	InvitedBy     primitive.ObjectID `bson:"invitedBy,omitempty" json:"-"`
+	JoinedAt      *time.Time         `bson:"joinedAt,omitempty" json:"joinedAt,omitempty"`
+}
+
+// Role is a restaurant's custom role: a named set of permissions.
+type Role struct {
+	ID           primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	Name         string             `bson:"name" json:"name"`
+	NameKey      string             `bson:"nameKey" json:"-"` // lower-case name, unique per restaurant
+	Description  string             `bson:"description" json:"description"`
+	Permissions  []string           `bson:"permissions" json:"permissions"`
+	CreatedBy    primitive.ObjectID `bson:"createdBy" json:"createdBy"`
+	UpdatedBy    primitive.ObjectID `bson:"updatedBy,omitempty" json:"updatedBy,omitempty"`
 	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
+	UpdatedAt    time.Time          `bson:"updatedAt" json:"updatedAt"`
+	// Version rises on every edit, so concurrent edits can't overwrite each other.
+	Version int `bson:"version" json:"version"`
 }
 
 type Table struct {

@@ -14,12 +14,14 @@ import {
 } from "@/components/ui";
 import { IconBranches, IconDownload, IconExternal, IconPlus } from "@/components/ui/icons";
 import { API } from "@/lib/format";
+import { useAccess } from "@/lib/rbac";
 
 type Branch = { id: string; name: string; address: string };
 type Table = { id: string; label: string; token: string; branchId: string; status: string };
 
 export default function BranchesPage() {
   const toast = useToast();
+  const { can } = useAccess();
   const [branches, setBranches] = useState<Branch[] | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
   const [draft, setDraft] = useState<Record<string, Branch>>({});
@@ -88,9 +90,11 @@ export default function BranchesPage() {
         title="Branches"
         description="Each branch has its own tables. A second branch is part of Pro."
         actions={
-          <Button leading={<IconPlus size={18} />} onClick={() => setAdding(true)}>
-            Add branch
-          </Button>
+          can("branches.create") ? (
+            <Button leading={<IconPlus size={18} />} onClick={() => setAdding(true)}>
+              Add branch
+            </Button>
+          ) : undefined
         }
       />
       {branches === null ? (
@@ -99,7 +103,11 @@ export default function BranchesPage() {
         <EmptyState
           icon={<IconBranches size={26} />}
           title="No branches yet"
-          action={<Button onClick={() => setAdding(true)}>Add the first branch</Button>}
+          action={
+            can("branches.create") ? (
+              <Button onClick={() => setAdding(true)}>Add the first branch</Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="grid gap-4">
@@ -118,6 +126,7 @@ export default function BranchesPage() {
                         setDraft({ ...draft, [b.id]: { ...draft[b.id], name: e.target.value } })
                       }
                       maxLength={60}
+                      readOnly={!can("branches.update")}
                     />
                   </Field>
                   <Field label="Address">
@@ -127,16 +136,19 @@ export default function BranchesPage() {
                         setDraft({ ...draft, [b.id]: { ...draft[b.id], address: e.target.value } })
                       }
                       maxLength={140}
+                      readOnly={!can("branches.update")}
                     />
                   </Field>
-                  <Button
-                    type="submit"
-                    variant={changed(b) ? "primary" : "soft"}
-                    disabled={!changed(b)}
-                    loading={busy === b.id}
-                  >
-                    Save
-                  </Button>
+                  {can("branches.update") ? (
+                    <Button
+                      type="submit"
+                      variant={changed(b) ? "primary" : "soft"}
+                      disabled={!changed(b)}
+                      loading={busy === b.id}
+                    >
+                      Save
+                    </Button>
+                  ) : null}
                 </form>
                 <div className="mt-6 flex items-center justify-between">
                   <h3 className="text-[15px] font-semibold">Tables</h3>

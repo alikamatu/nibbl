@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BrandColorPicker } from "@/components/brand/BrandColorPicker";
 import { CoverUpload } from "@/components/brand/CoverUpload";
 import { HoursEditor } from "@/components/brand/HoursEditor";
 import { LogoCropper, type LogoCropperHandle } from "@/components/brand/LogoCropper";
@@ -18,6 +19,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { IconChevronRight } from "@/components/ui/icons";
+import { resolveBrandTheme } from "@/lib/brandTheme";
 import {
   detectBrowserTimezone,
   normalizeHours,
@@ -134,6 +136,9 @@ export default function SettingsPage() {
         body: JSON.stringify({
           name: rest.name,
           description: rest.description || "",
+          brandColor: rest.brandColor || "",
+          brandAccent: rest.brandAccent || "",
+          brandSurface: rest.brandSurface || "",
           phone: rest.phone || "",
           whatsapp: rest.whatsapp || "",
           contactEmail: rest.contactEmail || "",
@@ -226,6 +231,27 @@ export default function SettingsPage() {
                 restaurantName={rest.name}
                 description={rest.description}
                 onChange={onBrandUpdated}
+              />
+            </div>
+            <div className="border-t border-[rgba(11,31,51,0.06)] pt-5">
+              <BrandColorPicker
+                value={{
+                  brandColor: resolveBrandTheme(rest).primary,
+                  brandAccent: resolveBrandTheme(rest).accent,
+                  brandSurface: resolveBrandTheme(rest).surface,
+                }}
+                onChange={(next) =>
+                  setRest({
+                    ...rest,
+                    brandColor: next.brandColor,
+                    brandAccent: next.brandAccent,
+                    brandSurface: next.brandSurface,
+                  })
+                }
+                restaurantName={rest.name}
+                description={rest.description}
+                logoUrl={rest.logoUrl}
+                coverUrl={rest.coverUrl}
               />
             </div>
           </section>

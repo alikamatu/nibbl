@@ -19,14 +19,23 @@ type Claims struct {
 	BranchID     string `json:"bid,omitempty"`
 	GuestID      string `json:"gid,omitempty"`
 	Name         string `json:"name,omitempty"`
+	// SessionVersion must match the staff record, or the token is revoked.
+	SessionVersion int `json:"sv,omitempty"`
 }
+
+// PasswordCost is the bcrypt work factor for staff passwords.
+const PasswordCost = 12
+
+// dummyHash is compared against when an email has no account, so a missing
+// account takes as long to reject as a wrong password.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("nibbl-timing-equaliser"), PasswordCost)
 
 type Tokens struct {
 	Secret []byte
 }
 
 func HashPassword(pw string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+	b, err := bcrypt.GenerateFromPassword([]byte(pw), PasswordCost)
 	if err != nil {
 		return "", err
 	}
@@ -37,6 +46,17 @@ func CheckPassword(hash, pw string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
 }
 
+// SpendPasswordTime does the same work as CheckPassword and always fails.
+func SpendPasswordTime(pw string) {
+	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(pw))
+}
+
+// NeedsRehash reports whether a hash was made with a lower cost than today's.
+func NeedsRehash(hash string) bool {
+	cost, err := bcrypt.Cost([]byte(hash))
+	return err != nil || cost < PasswordCost
+}
+
 func (t Tokens) SignStaff(s model.Staff, ttl time.Duration) (string, error) {
 	now := time.Now().UTC()
 	claims := Claims{
@@ -45,11 +65,12 @@ func (t Tokens) SignStaff(s model.Staff, ttl time.Duration) (string, error) {
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 		},
-		Kind:         "staff",
-		Role:         s.Role,
-		RestaurantID: s.RestaurantID.Hex(),
-		StaffID:      s.ID.Hex(),
-		Name:         s.Name,
+		Kind:           "staff",
+		Role:           s.Role,
+		RestaurantID:   s.RestaurantID.Hex(),
+		StaffID:        s.ID.Hex(),
+		Name:           s.Name,
+		SessionVersion: s.SessionVersion,
 	}
 	if !s.BranchID.IsZero() {
 		claims.BranchID = s.BranchID.Hex()

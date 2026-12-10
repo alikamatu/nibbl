@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nibbl-menu/nibbl/internal/cache"
 	"github.com/nibbl-menu/nibbl/internal/config"
 	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/pay"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"github.com/nibbl-menu/nibbl/internal/realtime"
 	"github.com/nibbl-menu/nibbl/internal/storage"
 	"go.mongodb.org/mongo-driver/bson"
@@ -26,6 +28,10 @@ import (
 type OpError struct {
 	Code int
 	Msg  string
+	// Reason is a stable code for the client, e.g. "forbidden".
+	Reason string
+	// Perm is the missing permission on a 403.
+	Perm string
 }
 
 func (e *OpError) Error() string { return e.Msg }
@@ -37,30 +43,20 @@ type Actor struct {
 	RestaurantID primitive.ObjectID
 	BranchID     primitive.ObjectID
 	StaffID      primitive.ObjectID
-	Role         string
-}
-
-func (a Actor) Allows(roles ...string) error {
-	for _, r := range roles {
-		if a.Role == r {
-			return nil
-		}
-	}
-	return E(403, "You don't have access to that.")
-}
-
-func (a Actor) Manage() error {
-	return a.Allows(model.RoleOwner, model.RoleManager)
+	Role         string   // a built-in role key, or "custom"
+	Perms        rbac.Set // what they can do; see Can and Need in rbac.go
 }
 
 // Service is the Nibbl domain layer. Payments, coupon redemption, guest totals
 // and receipt creation share one MongoDB transaction.
 type Service struct {
 	DB     *mongo.Database
+	Cache  cache.Store
 	Store  storage.Store
 	Hub    *realtime.Hub
 	Pay    *pay.Client
 	Sender messaging.Provider
+	Mailer messaging.Mailer
 	Cfg    config.Config
 	Now    func() time.Time
 }
@@ -113,13 +109,36 @@ func (s *Service) Restaurant(ctx context.Context, id primitive.ObjectID) (model.
 }
 
 func (s *Service) restaurant(ctx context.Context, id primitive.ObjectID) (model.Restaurant, error) {
+	if cached, ok := s.cachedRestaurantGet(ctx, id); ok {
+		return cached, nil
+	}
 	var r model.Restaurant
 	err := s.c("restaurants").FindOne(ctx, bson.M{"_id": id}).Decode(&r)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return r, E(404, "We couldn't find that restaurant.")
 	}
+	if err != nil {
+		return r, err
+	}
 	r.Normalize()
-	return r, err
+	s.cachedRestaurantSet(ctx, r)
+	return r, nil
+}
+
+func (s *Service) branchByID(ctx context.Context, id primitive.ObjectID) (model.Branch, error) {
+	if cached, ok := cache.GetJSON[model.Branch](ctx, s.Cache, keyBranch(id)); ok {
+		return cached, nil
+	}
+	var b model.Branch
+	err := s.c("branches").FindOne(ctx, bson.M{"_id": id}).Decode(&b)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return b, E(404, "We couldn't find that table.")
+	}
+	if err != nil {
+		return b, err
+	}
+	cache.SetJSON(ctx, s.Cache, keyBranch(id), b, branchCacheTTL)
+	return b, nil
 }
 
 type TableContext struct {
@@ -141,16 +160,13 @@ func (s *Service) TableByToken(ctx context.Context, token string) (TableContext,
 	if err != nil {
 		return out, err
 	}
-	err = s.c("branches").FindOne(ctx, bson.M{"_id": out.Table.BranchID}).Decode(&out.Branch)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return out, E(404, "We couldn't find that table.")
-	}
+	out.Branch, err = s.branchByID(ctx, out.Table.BranchID)
 	return out, err
 }
 
 func (s *Service) ownOrder(ctx context.Context, actor Actor, id primitive.ObjectID) (model.Order, error) {
 	var o model.Order
-	err := s.c("orders").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&o)
+	err := s.c("orders").FindOne(ctx, actor.scoped(bson.M{"_id": id})).Decode(&o)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return o, E(404, "We couldn't find that order.")
 	}

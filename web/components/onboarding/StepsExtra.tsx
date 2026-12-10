@@ -9,19 +9,22 @@ import {
   Field,
   FilePick,
   Input,
-  PasswordInput,
+  Segmented,
   Select,
   Stepper,
+  Textarea,
   useToast,
 } from "@/components/ui";
 import {
   IconCheck,
   IconDownload,
+  IconEdit,
   IconExternal,
   IconImage,
   IconPlus,
-  IconStaff,
+  IconSend,
   IconTables,
+  IconX,
 } from "@/components/ui/icons";
 import { API, money } from "@/lib/format";
 import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
@@ -49,9 +52,32 @@ export type StaffMember = {
   email: string;
   role: string;
   active: boolean;
+  invitePending?: boolean;
 };
 
 /* ---------- Step 7: First tables ---------- */
+
+const TABLE_PREFIX_PRESETS = [
+  { label: "T1, T2…", value: "T" },
+  { label: "Table 1…", value: "Table " },
+  { label: "Patio 1…", value: "Patio " },
+  { label: "Booth 1…", value: "Booth " },
+  { label: "VIP 1…", value: "VIP " },
+];
+
+function parseTableNames(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[\n,]+/)) {
+    const name = part.trim();
+    if (!name) continue;
+    const key = name.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
 
 export function TablesStep({
   tables,
@@ -61,27 +87,103 @@ export function TablesStep({
   onCreated: (all: CreatedTable[]) => void;
 }) {
   const toast = useToast();
+  const [mode, setMode] = useState<"numbered" | "custom">("numbered");
+  const [prefix, setPrefix] = useState("T");
   const [count, setCount] = useState(8);
+  const [customNames, setCustomNames] = useState("");
   const [seats, setSeats] = useState(4);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [downloading, setDownloading] = useState("");
 
-  async function createBulk() {
-    setBusy(true);
+  // Inline rename / edit state for created tables
+  const [editingId, setEditingId] = useState("");
+  const [editLabel, setEditLabel] = useState("");
+  const [editSeats, setEditSeats] = useState(4);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editErr, setEditErr] = useState("");
+
+  const activePrefix = prefix.trim() ? prefix.replace(/^\s+/, "") : "T";
+  const parsedNames = parseTableNames(customNames);
+
+  async function createTables() {
     setErr("");
+    if (mode === "custom") {
+      if (parsedNames.length === 0) {
+        setErr("Enter at least one table name, like Patio 1 or VIP Lounge.");
+        return;
+      }
+      if (parsedNames.length > 100) {
+        setErr("Add up to 100 tables at a time.");
+        return;
+      }
+      const tooLong = parsedNames.find((n) => n.length > 40);
+      if (tooLong) {
+        setErr(`Keep table names under 40 characters ("${tooLong.slice(0, 20)}…").`);
+        return;
+      }
+    }
+    setBusy(true);
     try {
-      await staffApi<CreatedTable[]>("/api/tables/bulk", {
+      const payload =
+        mode === "custom" ? { labels: parsedNames, seats } : { count, seats, prefix: activePrefix };
+      const created = await staffApi<CreatedTable[]>("/api/tables/bulk", {
         method: "POST",
-        body: JSON.stringify({ count, seats }),
+        body: JSON.stringify(payload),
       });
       const all = await staffApi<CreatedTable[]>("/api/tables");
       onCreated(all);
-      toast.success(`Created ${count} ${count === 1 ? "table" : "tables"} with QR cards.`);
+      if (mode === "custom") setCustomNames("");
+      const n = created.length;
+      toast.success(`Created ${n} ${n === 1 ? "table" : "tables"} with QR cards.`);
     } catch (e) {
       setErr(errText(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  function startRename(t: CreatedTable) {
+    setEditingId(t.id);
+    setEditLabel(t.label);
+    setEditSeats(t.seats || 4);
+    setEditErr("");
+  }
+
+  function cancelRename() {
+    setEditingId("");
+    setEditErr("");
+  }
+
+  async function saveRename(e: React.FormEvent, t: CreatedTable) {
+    e.preventDefault();
+    const label = editLabel.trim();
+    if (!label) {
+      setEditErr("Give the table a name.");
+      return;
+    }
+    if (label.length > 40) {
+      setEditErr("Keep the table name under 40 characters.");
+      return;
+    }
+    setSavingEdit(true);
+    setEditErr("");
+    try {
+      const updated = await staffApi<CreatedTable>(`/api/tables/${t.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label, seats: editSeats }),
+      });
+      onCreated(
+        tables.map((row) =>
+          row.id === t.id ? { ...row, label: updated.label, seats: updated.seats } : row
+        )
+      );
+      setEditingId("");
+      toast.success(`Updated to "${updated.label}".`);
+    } catch (e) {
+      setEditErr(errText(e));
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -99,46 +201,163 @@ export function TablesStep({
   return (
     <div className="grid gap-5">
       <section className="u-surface u-surface-pad grid gap-5">
-        <div>
-          <p className="u-label">How many tables?</p>
-          <p className="u-hint">
-            We&apos;ll create numbered tables (T1, T2, …) with printable QR cards straight away.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="u-label">Create &amp; name your tables</p>
+            <p className="u-hint">
+              Number them in bulk with your own prefix, or type custom names — you can rename any
+              table anytime.
+            </p>
+          </div>
+          <Segmented
+            label="Table creation mode"
+            size="sm"
+            value={mode}
+            onChange={(v) => {
+              setMode(v);
+              setErr("");
+            }}
+            options={[
+              { value: "numbered", label: "Numbered" },
+              { value: "custom", label: "Custom names" },
+            ]}
+          />
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {[4, 8, 12, 20].map((n) => (
-            <button
-              key={n}
-              type="button"
-              onClick={() => setCount(n)}
-              className={`h-10 rounded-full px-4 text-sm font-semibold transition ${
-                count === n
-                  ? "bg-midnight text-white"
-                  : "bg-[rgba(11,31,51,0.05)] text-midnight hover:bg-[rgba(11,31,51,0.09)]"
-              }`}
+        {mode === "numbered" ? (
+          <>
+            <Field
+              label="Naming prefix"
+              hint={
+                count === 1
+                  ? `Will create ${activePrefix}1.`
+                  : `Will create ${activePrefix}1, ${activePrefix}2 … ${activePrefix}${count}.`
+              }
             >
-              {n} tables
-            </button>
-          ))}
-        </div>
+              <div className="grid gap-2.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {TABLE_PREFIX_PRESETS.map((p) => {
+                    const active = prefix === p.value;
+                    return (
+                      <button
+                        key={p.value}
+                        type="button"
+                        onClick={() => setPrefix(p.value)}
+                        className={`h-8 rounded-full px-3 text-xs font-semibold transition ${
+                          active
+                            ? "bg-midnight text-white"
+                            : "bg-[rgba(11,31,51,0.05)] text-midnight hover:bg-[rgba(11,31,51,0.09)]"
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <Input
+                  value={prefix}
+                  onChange={(e) => setPrefix(e.target.value)}
+                  placeholder="T, Table , Patio , Booth …"
+                  maxLength={24}
+                  autoComplete="off"
+                />
+              </div>
+            </Field>
 
-        <div className="grid gap-4 border-t border-[rgba(11,31,51,0.06)] pt-4">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-[15px] font-semibold">Number of tables</p>
-              <p className="text-[13px] text-slate">Add up to 100 at a time</p>
+            <div className="flex flex-wrap gap-2">
+              {[4, 8, 12, 20].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setCount(n)}
+                  className={`h-10 rounded-full px-4 text-sm font-semibold transition ${
+                    count === n
+                      ? "bg-midnight text-white"
+                      : "bg-[rgba(11,31,51,0.05)] text-midnight hover:bg-[rgba(11,31,51,0.09)]"
+                  }`}
+                >
+                  {n} tables
+                </button>
+              ))}
             </div>
-            <Stepper label="Number of tables" value={count} min={1} max={100} onChange={setCount} />
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-[15px] font-semibold">Seats per table</p>
-              <p className="text-[13px] text-slate">You can edit any table later</p>
+
+            <div className="grid gap-4 border-t border-[rgba(11,31,51,0.06)] pt-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-[15px] font-semibold">Number of tables</p>
+                  <p className="text-[13px] text-slate">Add up to 100 at a time</p>
+                </div>
+                <Stepper
+                  label="Number of tables"
+                  value={count}
+                  min={1}
+                  max={100}
+                  onChange={setCount}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-[15px] font-semibold">Seats per table</p>
+                  <p className="text-[13px] text-slate">You can edit any table later</p>
+                </div>
+                <Stepper
+                  label="Seats per table"
+                  value={seats}
+                  min={1}
+                  max={30}
+                  onChange={setSeats}
+                />
+              </div>
             </div>
-            <Stepper label="Seats per table" value={seats} min={1} max={30} onChange={setSeats} />
-          </div>
-        </div>
+          </>
+        ) : (
+          <>
+            <Field
+              label="Table names"
+              hint="Enter one name, or separate multiple names with commas or new lines."
+              aside={
+                parsedNames.length > 0 ? (
+                  <Badge tone="blue">
+                    {parsedNames.length} {parsedNames.length === 1 ? "table" : "tables"}
+                  </Badge>
+                ) : null
+              }
+            >
+              <Textarea
+                rows={4}
+                value={customNames}
+                onChange={(e) => setCustomNames(e.target.value)}
+                placeholder={"Patio 1, Patio 2, Window Booth, VIP Lounge"}
+              />
+            </Field>
+
+            {parsedNames.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {parsedNames.slice(0, 12).map((name) => (
+                  <span
+                    key={name}
+                    className="rounded-full bg-[rgba(11,31,51,0.06)] px-2.5 py-1 text-xs font-semibold text-midnight"
+                  >
+                    {name}
+                  </span>
+                ))}
+                {parsedNames.length > 12 ? (
+                  <span className="rounded-full bg-[rgba(11,31,51,0.06)] px-2.5 py-1 text-xs font-medium text-slate">
+                    +{parsedNames.length - 12} more
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-4 border-t border-[rgba(11,31,51,0.06)] pt-4">
+              <div>
+                <p className="text-[15px] font-semibold">Seats per table</p>
+                <p className="text-[13px] text-slate">You can edit seats per table below</p>
+              </div>
+              <Stepper label="Seats per table" value={seats} min={1} max={30} onChange={setSeats} />
+            </div>
+          </>
+        )}
 
         {err ? <Alert tone="error">{err}</Alert> : null}
 
@@ -149,11 +368,17 @@ export function TablesStep({
           block
           loading={busy}
           leading={<IconTables size={18} />}
-          onClick={createBulk}
+          onClick={createTables}
         >
-          {tables.length > 0
-            ? `Add ${count} more ${count === 1 ? "table" : "tables"}`
-            : `Create T1 – T${count}`}
+          {mode === "custom"
+            ? parsedNames.length > 0
+              ? `Create ${parsedNames.length} ${parsedNames.length === 1 ? "table" : "tables"}`
+              : "Create named tables"
+            : tables.length > 0
+              ? `Add ${count} more (${activePrefix}…)`
+              : count === 1
+                ? `Create ${activePrefix}1`
+                : `Create ${activePrefix}1 – ${activePrefix}${count}`}
         </Button>
       </section>
 
@@ -164,38 +389,105 @@ export function TablesStep({
               <p className="font-heading text-[17px] font-bold">
                 {tables.length} {tables.length === 1 ? "table" : "tables"} ready
               </p>
-              <p className="text-[13px] text-slate">Download any QR card PDF or preview the menu</p>
+              <p className="text-[13px] text-slate">
+                Rename any table, preview its menu, or download the QR card PDF
+              </p>
             </div>
             <Badge tone="green">Ready</Badge>
           </div>
-          <ul className="dash-list max-h-[300px] overflow-y-auto">
-            {tables.map((t) => (
-              <li key={t.id} className="dash-row">
-                <div className="min-w-0 flex-1">
-                  <p className="font-heading text-[16px] font-bold">{t.label}</p>
-                  <p className="text-[13px] text-slate">{t.seats} seats</p>
-                </div>
-                <a
-                  href={`/t/${t.token}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="u-btn u-btn-soft u-btn-sm"
-                >
-                  <IconExternal size={15} />
-                  <span>Preview</span>
-                </a>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="lime"
-                  loading={downloading === t.id}
-                  leading={<IconDownload size={15} />}
-                  onClick={() => downloadCard(t)}
-                >
-                  QR PDF
-                </Button>
-              </li>
-            ))}
+          <ul className="dash-list max-h-[360px] overflow-y-auto">
+            {tables.map((t) =>
+              editingId === t.id ? (
+                <li key={t.id} className="px-5 py-3.5">
+                  <form
+                    onSubmit={(e) => saveRename(e, t)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") cancelRename();
+                    }}
+                    className="grid gap-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input
+                        value={editLabel}
+                        onChange={(e) => setEditLabel(e.target.value)}
+                        placeholder="Table name"
+                        maxLength={40}
+                        size="sm"
+                        wrapClassName="min-w-[160px] flex-1"
+                        autoFocus
+                        aria-label={`Rename ${t.label}`}
+                      />
+                      <Stepper
+                        label="Seats"
+                        value={editSeats}
+                        min={1}
+                        max={30}
+                        onChange={setEditSeats}
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant="dark"
+                          loading={savingEdit}
+                          leading={<IconCheck size={14} />}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="soft"
+                          disabled={savingEdit}
+                          onClick={cancelRename}
+                          aria-label="Cancel rename"
+                        >
+                          <IconX size={14} />
+                        </Button>
+                      </div>
+                    </div>
+                    {editErr ? (
+                      <p className="text-xs font-medium text-[#B91C1C]">{editErr}</p>
+                    ) : null}
+                  </form>
+                </li>
+              ) : (
+                <li key={t.id} className="dash-row">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-heading text-[16px] font-bold">{t.label}</p>
+                    <p className="text-[13px] text-slate">{t.seats} seats</p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="soft"
+                    leading={<IconEdit size={14} />}
+                    onClick={() => startRename(t)}
+                  >
+                    Rename
+                  </Button>
+                  <a
+                    href={`/t/${t.token}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="u-btn u-btn-soft u-btn-sm"
+                  >
+                    <IconExternal size={15} />
+                    <span>Preview</span>
+                  </a>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="lime"
+                    loading={downloading === t.id}
+                    leading={<IconDownload size={15} />}
+                    onClick={() => downloadCard(t)}
+                  >
+                    QR PDF
+                  </Button>
+                </li>
+              )
+            )}
           </ul>
         </section>
       ) : null}
@@ -535,8 +827,9 @@ export function StaffStep({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("manager");
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resendingId, setResendingId] = useState("");
+  const [devLink, setDevLink] = useState<{ email: string; url: string } | null>(null);
   const [err, setErr] = useState("");
 
   async function addMember(e: React.FormEvent) {
@@ -546,30 +839,45 @@ export function StaffStep({
       setErr("Add a name and an email address.");
       return;
     }
-    if (password.length < 8) {
-      setErr("Use a temporary password of at least 8 characters.");
-      return;
-    }
     setBusy(true);
     try {
-      const created = await staffApi<StaffMember>("/api/staff", {
+      const created = await staffApi<StaffMember & { devLink?: string }>("/api/staff", {
         method: "POST",
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
           role,
-          password,
         }),
       });
       onAdded([...staff, created]);
       setName("");
       setEmail("");
-      setPassword("");
-      toast.success(`${created.name} added as ${created.role}.`);
+      if (created.devLink) {
+        setDevLink({ email: created.email, url: created.devLink });
+      }
+      toast.success(`Invitation emailed to ${created.email}.`);
     } catch (e) {
       setErr(errText(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resend(member: StaffMember) {
+    setResendingId(member.id);
+    try {
+      const res = await staffApi<StaffMember & { devLink?: string }>(
+        `/api/staff/${member.id}/resend-invite`,
+        { method: "POST", body: "{}" }
+      );
+      if (res.devLink) {
+        setDevLink({ email: res.email, url: res.devLink });
+      }
+      toast.success(`Fresh invitation sent to ${member.email}.`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setResendingId("");
     }
   }
 
@@ -597,7 +905,10 @@ export function StaffStep({
           </Field>
         </div>
 
-        <Field label="Email">
+        <Field
+          label="Email"
+          hint="We'll email them a branded invite link (valid 7 days) so they can choose their own password."
+        >
           <Input
             type="email"
             inputMode="email"
@@ -605,15 +916,6 @@ export function StaffStep({
             onChange={(e) => setEmail(e.target.value)}
             placeholder="kofi@restaurant.com"
             autoCapitalize="none"
-          />
-        </Field>
-
-        <Field label="Temporary password" hint="At least 8 characters. They can reset it anytime.">
-          <PasswordInput
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimum 8 characters"
-            maxLength={72}
           />
         </Field>
 
@@ -625,11 +927,55 @@ export function StaffStep({
           size="lg"
           block
           loading={busy}
-          leading={<IconStaff size={18} />}
+          leading={<IconSend size={17} />}
         >
-          Add team member
+          Send invite
         </Button>
       </form>
+
+      {devLink ? (
+        <div className="rounded-[20px] bg-midnight p-4 text-white">
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-lime">
+              Development invite link · {devLink.email}
+            </p>
+            <button
+              type="button"
+              aria-label="Dismiss invite link"
+              onClick={() => setDevLink(null)}
+              className="text-white/70 hover:text-white"
+            >
+              <IconX size={15} />
+            </button>
+          </div>
+          <p className="mt-2 break-all rounded-[10px] bg-white/10 px-2.5 py-1.5 font-mono text-[12px] text-white/90">
+            {devLink.url}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="lime"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(devLink.url)
+                  .then(() => toast.success("Invite link copied."));
+              }}
+            >
+              Copy link
+            </Button>
+            <a
+              href={devLink.url.replace(/^https?:\/\/[^/]+/, "")}
+              target="_blank"
+              rel="noreferrer"
+              className="u-btn u-btn-sm bg-white/15 text-white hover:bg-white/25"
+            >
+              <span>Open link</span>
+              <IconExternal size={14} />
+            </a>
+          </div>
+        </div>
+      ) : null}
 
       {teammates.length > 0 ? (
         <section className="u-surface overflow-hidden">
@@ -638,7 +984,7 @@ export function StaffStep({
               {teammates.length} {teammates.length === 1 ? "person" : "people"} invited
             </p>
             <Badge tone="green">
-              <IconCheck size={13} /> Active
+              <IconCheck size={13} /> Team
             </Badge>
           </div>
           <ul className="dash-list">
@@ -648,6 +994,20 @@ export function StaffStep({
                   <p className="truncate font-semibold">{m.name}</p>
                   <p className="truncate text-[13px] text-slate">{m.email}</p>
                 </div>
+                {m.invitePending ? (
+                  <>
+                    <Badge tone="amber">Pending</Badge>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="soft"
+                      loading={resendingId === m.id}
+                      onClick={() => resend(m)}
+                    >
+                      Resend
+                    </Button>
+                  </>
+                ) : null}
                 <Badge tone="blue">
                   <span className="capitalize">{m.role}</span>
                 </Badge>

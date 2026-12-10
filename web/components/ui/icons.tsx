@@ -31,7 +31,21 @@ function make(d: string | string[], displayName: string, fill = false) {
 
 export const IconCheck = make("M5 12.5 10 17.5 19 7", "IconCheck");
 export const IconChevron = make("m6 9 6 6 6-6", "IconChevron");
+export const IconChevronLeft = make("m15 18-6-6 6-6", "IconChevronLeft");
 export const IconChevronRight = make("m9 6 6 6-6 6", "IconChevronRight");
+export const IconCalendar = make(
+  [
+    "M8 2v4",
+    "M16 2v4",
+    "M4 8h16",
+    "M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+  ],
+  "IconCalendar"
+);
+export const IconClock = make(
+  ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "M12 7v5l3.5 2"],
+  "IconClock"
+);
 export const IconArrowLeft = make("M19 12H5m0 0 6-6m-6 6 6 6", "IconArrowLeft");
 export const IconArrowRight = make("M5 12h14m0 0-6-6m6 6-6 6", "IconArrowRight");
 export const IconX = make("M6 6l12 12M18 6 6 18", "IconX");
@@ -77,6 +91,18 @@ export const IconImage = make(
 export const IconExternal = make(
   ["M14 4h6v6", "M20 4 11 13", "M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"],
   "IconExternal"
+);
+export const IconEdit = make(
+  ["M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4 11.5-11.5Z", "m14 6 4 4"],
+  "IconEdit"
+);
+export const IconExpand = make(
+  ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"],
+  "IconExpand"
+);
+export const IconCollapse = make(
+  ["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M3 21l7-7"],
+  "IconCollapse"
 );
 export const IconStar = make(
   "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5Z",
@@ -157,4 +183,27 @@ export const IconSettings = make(
     "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z",
   ],
   "IconSettings"
+);
+
+export const IconShield = make(
+  ["M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6l-7-3Z", "m9 12 2 2 4-4"],
+  "IconShield"
+);
+
+export const IconKey = make(
+  [
+    "M15.5 7.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+    "M12.5 10.5 4 19v2h3v-2h2v-2h2l2.2-2.2",
+    "M14 9.5l.01 0",
+  ],
+  "IconKey"
+);
+
+export const IconLock = make(
+  [
+    "M6 10h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z",
+    "M8 10V7a4 4 0 1 1 8 0v3",
+    "M12 14v3",
+  ],
+  "IconLock"
 );

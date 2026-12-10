@@ -9,6 +9,9 @@ const pages: Array<
   ["/about", 0.7, "monthly"],
   ["/signup", 0.6, "yearly"],
   ["/login", 0.3, "yearly"],
+  ["/support", 0.4, "monthly"],
+  ["/terms", 0.2, "yearly"],
+  ["/privacy", 0.2, "yearly"],
   ["/forgot-password", 0.1, "yearly"],
 ];
 

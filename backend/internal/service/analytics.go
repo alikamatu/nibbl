@@ -7,6 +7,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
 	"github.com/nibbl-menu/nibbl/internal/pdf"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -44,7 +45,7 @@ type Analytics struct {
 // Coupon redemption is codes created in the window that are redeemed, divided by codes created in the window.
 // Peak hours are the hour of day in the restaurant's timezone, always 24 values.
 func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to time.Time, branchID primitive.ObjectID) (Analytics, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.AnalyticsView); err != nil {
 		return Analytics{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -186,7 +187,7 @@ type Statement struct {
 }
 
 func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time) (Statement, []model.Receipt, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.ReceiptsStatements); err != nil {
 		return Statement{}, nil, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)

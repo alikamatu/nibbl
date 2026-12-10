@@ -15,9 +15,13 @@ export function ForgotForm() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setErr("Enter the email you sign in with, like you@restaurant.com.");
+      return;
+    }
     setBusy(true);
     try {
-      const res = await auth.forgot(email);
+      const res = await auth.forgot(email.trim());
       setDevLink(res.devLink || "");
       setSent(true);
     } catch (e) {
@@ -48,28 +52,26 @@ export function ForgotForm() {
           choose a new password is on its way. It works once and expires in one hour.
         </p>
         {devLink ? (
-          <div className="demo-box mt-8">
-            <div>
-              <p className="font-semibold">Local development</p>
-              <p className="text-sm text-slate">
-                Email isn&apos;t connected here, so the link is shown instead.
-              </p>
-            </div>
+          <div className="auth-dev">
+            <p>
+              <strong className="text-white">Development only.</strong> Email isn&apos;t connected
+              here, so the link is shown instead. It never appears in production.
+            </p>
             <a
               href={devLink.replace(/^https?:\/\/[^/]+/, "")}
-              className="u-btn u-btn-dark u-btn-sm"
+              className="u-btn u-btn-lime u-btn-sm justify-self-start"
             >
               Open reset link
             </a>
           </div>
         ) : null}
         <div className="mt-8 flex flex-col gap-3 xs:flex-row">
-          <Link href="/login" className="u-btn u-btn-primary u-btn-lg flex-1">
+          <Link href="/login" className="u-btn u-btn-primary u-btn-lg xs:flex-1">
             Back to sign in
           </Link>
           <button
             type="button"
-            className="u-btn u-btn-white u-btn-lg flex-1"
+            className="u-btn u-btn-white u-btn-lg xs:flex-1"
             onClick={() => setSent(false)}
           >
             Use another email
@@ -90,7 +92,7 @@ export function ForgotForm() {
       <p data-reveal className="auth-lead" style={{ "--d": "160ms" } as React.CSSProperties}>
         Enter the email you sign in with. We&apos;ll send a link to choose a new password.
       </p>
-      <form onSubmit={submit} className="mt-8 grid gap-5">
+      <form onSubmit={submit} className="mt-8 grid gap-5" noValidate>
         <FormAlert>{err}</FormAlert>
         <Field
           label="Email"
@@ -98,6 +100,8 @@ export function ForgotForm() {
           name="email"
           autoComplete="email"
           inputMode="email"
+          autoCapitalize="none"
+          spellCheck={false}
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
@@ -105,6 +109,9 @@ export function ForgotForm() {
         />
         <Submit busy={busy}>Send reset link</Submit>
       </form>
+      <p className="auth-help">
+        No longer have that inbox? <Link href="/support">Contact support</Link>
+      </p>
       <p className="mt-8 text-center text-[15px] text-slate">
         Remembered it?{" "}
         <Link href="/login" className="font-semibold text-scan hover:underline">

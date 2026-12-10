@@ -15,6 +15,7 @@ import {
 } from "@/components/ui";
 import { IconCheck, IconImage, IconPlus, IconX } from "@/components/ui/icons";
 import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
+import { useAccess } from "@/lib/rbac";
 
 export type ItemPhoto = { id: string; url: string };
 
@@ -70,6 +71,7 @@ export function ItemEditorSheet({
   onSaved: (updated: MenuItem) => void;
 }) {
   const toast = useToast();
+  const canDelete = useAccess().can("menu.delete");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
@@ -438,15 +440,17 @@ export function ItemEditorSheet({
                       Set cover
                     </button>
                   )}
-                  <button
-                    type="button"
-                    aria-label="Remove photo"
-                    disabled={busy === `del-${p.id}`}
-                    onClick={() => removePhoto(p.id)}
-                    className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-midnight/80 text-white hover:bg-alert"
-                  >
-                    <IconX size={13} />
-                  </button>
+                  {canDelete ? (
+                    <button
+                      type="button"
+                      aria-label="Remove photo"
+                      disabled={busy === `del-${p.id}`}
+                      onClick={() => removePhoto(p.id)}
+                      className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-midnight/80 text-white hover:bg-alert"
+                    >
+                      <IconX size={13} />
+                    </button>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -611,7 +615,7 @@ export function ItemEditorSheet({
                         >
                           {o.photoUrl ? "Change photo" : "Flavor photo"}
                         </FilePick>
-                        {o.photoUrl ? (
+                        {o.photoUrl && canDelete ? (
                           <Button
                             type="button"
                             size="sm"

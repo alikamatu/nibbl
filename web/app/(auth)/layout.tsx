@@ -4,6 +4,7 @@ import { HomeMotion } from "@/components/home/HomeMotion";
 import { BoardSnippet, Mark, ReceiptChip, RippleGrid, Words, v } from "@/components/home/Visuals";
 import { site } from "@/lib/site";
 import "@/components/home/home.css";
+import "@/components/auth/auth.css";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -37,15 +38,15 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             <p>
               © {new Date().getFullYear()} {site.name}
             </p>
-            <nav aria-label="Help" className="flex gap-5">
-              <Link href="/about" className="hover:text-midnight">
-                About
+            <nav aria-label="Legal and help" className="flex flex-wrap gap-x-5 gap-y-2">
+              <Link href="/terms" className="hover:text-midnight">
+                Terms
               </Link>
-              <Link href="/pricing" className="hover:text-midnight">
-                Pricing
+              <Link href="/privacy" className="hover:text-midnight">
+                Privacy
               </Link>
-              <Link href="/#faq" className="hover:text-midnight">
-                Questions
+              <Link href="/support" className="hover:text-midnight">
+                Support
               </Link>
             </nav>
           </footer>

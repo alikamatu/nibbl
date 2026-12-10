@@ -44,6 +44,7 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 		{"orders", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}}},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "tableId", Value: 1}, {Key: "createdAt", Value: -1}}},
 			{Keys: bson.D{{Key: "guestProfileId", Value: 1}, {Key: "paidAt", Value: -1}}},
 		}},
 		{"payments", []mongo.IndexModel{{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()}}},
@@ -73,12 +74,37 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 			// MongoDB removes a reset a day after it expires.
 			{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(86400)},
 		}},
+		{"email_verifications", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "staffId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(86400)},
+		}},
+		{"staff_invites", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "staffId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			{Keys: bson.D{{Key: "expiresAt", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(86400)},
+		}},
+		{"support_requests", []mongo.IndexModel{{Keys: bson.D{{Key: "createdAt", Value: -1}}}}},
 		{"otp_codes", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "destination", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		// Custom roles: names are unique per restaurant, case-insensitively.
+		{"roles", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "nameKey", Value: 1}}, Options: uniq()}}},
+		// Role member counts and "is this role in use" checks.
+		{"staff", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "role", Value: 1}, {Key: "roleId", Value: 1}}}}},
+		// Access changes are kept for a year.
+		{"audit_logs", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "_id", Value: -1}}},
+			{Keys: bson.D{{Key: "at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(365 * 86400)},
+		}},
 	}
 	for _, s := range specs {
 		if _, err := database.Collection(s.coll).Indexes().CreateMany(ctx, s.idx); err != nil {
 			return err
 		}
 	}
-	return nil
+	// Accounts made before email verification existed count as verified,
+	// so nobody is locked out by the upgrade.
+	_, err := database.Collection("staff").UpdateMany(ctx,
+		bson.M{"emailVerified": bson.M{"$exists": false}},
+		bson.M{"$set": bson.M{"emailVerified": true}})
+	return err
 }

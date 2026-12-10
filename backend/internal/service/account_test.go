@@ -63,7 +63,7 @@ func TestSignupAndPasswordReset(t *testing.T) {
 	s := newSvc(t)
 	ctx := context.Background()
 
-	in := SignupInput{RestaurantName: "Harbour Counter", Name: "Kofi", Email: "Kofi@Harbour.test", Password: "first-pass"}
+	in := SignupInput{RestaurantName: "Harbour Counter", Name: "Kofi", Email: "Kofi@Harbour.test", Password: "first-pass", AcceptTerms: true}
 	out, err := s.Signup(ctx, in)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestSignupAndPasswordReset(t *testing.T) {
 	if _, err := s.Signup(ctx, in); err == nil {
 		t.Fatal("duplicate email should be refused")
 	}
-	other, err := s.Signup(ctx, SignupInput{RestaurantName: "Harbour Counter", Name: "Ama", Email: "ama@harbour.test", Password: "another-pass"})
+	other, err := s.Signup(ctx, SignupInput{RestaurantName: "Harbour Counter", Name: "Ama", Email: "ama@harbour.test", Password: "another-pass", AcceptTerms: true})
 	if err != nil {
 		t.Fatal(err)
 	}

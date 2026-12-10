@@ -24,6 +24,8 @@ func TestOnboardingRoutesRegisteredAndJSONErrors(t *testing.T) {
 		{http.MethodDelete, "/api/profile/logo"},
 		{http.MethodPut, "/api/onboarding/brand"},
 		{http.MethodPut, "/api/onboarding/finish"},
+		{http.MethodPost, "/api/tables"},
+		{http.MethodPatch, "/api/tables/507f1f77bcf86cd799439011"},
 		{http.MethodPost, "/api/tables/bulk"},
 		{http.MethodPost, "/api/items/507f1f77bcf86cd799439011/photos"},
 		{http.MethodDelete, "/api/items/507f1f77bcf86cd799439011/photos/abc"},

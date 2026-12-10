@@ -14,6 +14,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/auth"
 	"github.com/nibbl-menu/nibbl/internal/media"
 	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -23,6 +24,9 @@ import (
 type ProfileInput struct {
 	Name             *string           `json:"name"`
 	Description      *string           `json:"description"`
+	BrandColor       *string           `json:"brandColor"`
+	BrandAccent      *string           `json:"brandAccent"`
+	BrandSurface     *string           `json:"brandSurface"`
 	Phone            *string           `json:"phone"`
 	ContactEmail     *string           `json:"contactEmail"`
 	WhatsApp         *string           `json:"whatsapp"`
@@ -42,7 +46,30 @@ var (
 	phoneRe = regexp.MustCompile(`^\+?[0-9 ()-]{6,24}$`)
 	clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	handle  = regexp.MustCompile(`^@?[A-Za-z0-9._-]{1,60}$`)
+	hexRe   = regexp.MustCompile(`^#?[0-9A-Fa-f]{6}$`)
 )
+
+func cleanHexColor(raw, field string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if !hexRe.MatchString(v) {
+		return "", E(400, field+" should be a 6-digit hex color like #2E5BFF.")
+	}
+	v = strings.TrimPrefix(v, "#")
+	return "#" + strings.ToUpper(v), nil
+}
+
+func cleanSurface(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "", "light", "warm", "dark":
+		return v, nil
+	default:
+		return "", E(400, "Choose light, warm, or dark for the menu background.")
+	}
+}
 
 // webURL accepts "example.com" or a full http(s) link and returns the full link.
 func webURL(raw, field string) (string, error) {
@@ -120,7 +147,7 @@ func checkHours(in []model.DayHours) ([]model.DayHours, error) {
 
 // UpdateProfile saves the restaurant's public profile and bill settings.
 func (s *Service) UpdateProfile(ctx context.Context, actor Actor, in ProfileInput) (model.Restaurant, error) {
-	if err := actor.Allows(model.RoleOwner); err != nil {
+	if err := actor.Need(rbac.SettingsUpdate); err != nil {
 		return model.Restaurant{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -151,6 +178,27 @@ func (s *Service) UpdateProfile(ctx context.Context, actor Actor, in ProfileInpu
 		return rest, err
 	} else if ok {
 		rest.Description, set["description"] = v, v
+	}
+	if in.BrandColor != nil {
+		v, err := cleanHexColor(*in.BrandColor, "The primary brand color")
+		if err != nil {
+			return rest, err
+		}
+		rest.BrandColor, set["brandColor"] = v, v
+	}
+	if in.BrandAccent != nil {
+		v, err := cleanHexColor(*in.BrandAccent, "The accent color")
+		if err != nil {
+			return rest, err
+		}
+		rest.BrandAccent, set["brandAccent"] = v, v
+	}
+	if in.BrandSurface != nil {
+		v, err := cleanSurface(*in.BrandSurface)
+		if err != nil {
+			return rest, err
+		}
+		rest.BrandSurface, set["brandSurface"] = v, v
 	}
 	if v, ok, err := str(in.Address, 200, "The address"); err != nil {
 		return rest, err
@@ -257,13 +305,17 @@ func (s *Service) UpdateProfile(ctx context.Context, actor Actor, in ProfileInpu
 		if _, err := s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$set": set}); err != nil {
 			return rest, err
 		}
+		s.invalidateRestaurant(ctx, rest.ID)
 	}
 	// A new restaurant's only branch picks up the address too.
 	if in.Address != nil && rest.Address != "" {
 		if n, _ := s.c("branches").CountDocuments(ctx, bson.M{"restaurantId": rest.ID}); n == 1 {
-			_, _ = s.c("branches").UpdateOne(ctx,
+			var b model.Branch
+			if err := s.c("branches").FindOneAndUpdate(ctx,
 				bson.M{"restaurantId": rest.ID, "address": bson.M{"$in": bson.A{"", nil}}},
-				bson.M{"$set": bson.M{"address": rest.Address}})
+				bson.M{"$set": bson.M{"address": rest.Address}}).Decode(&b); err == nil {
+				s.invalidateBranch(ctx, b.ID)
+			}
 		}
 	}
 	rest.Normalize()
@@ -276,7 +328,7 @@ const MaxBrandImage = 8 << 20
 // SetBrandImage validates, optimizes (WebP/JPEG/PNG), and stores the
 // restaurant's logo or cover photo, removing the previous stored object.
 func (s *Service) SetBrandImage(ctx context.Context, actor Actor, kind string, data []byte) (model.Restaurant, error) {
-	if err := actor.Allows(model.RoleOwner); err != nil {
+	if err := actor.Need(rbac.SettingsUpdate); err != nil {
 		return model.Restaurant{}, err
 	}
 	var spec media.Spec
@@ -317,6 +369,7 @@ func (s *Service) SetBrandImage(ctx context.Context, actor Actor, kind string, d
 	if _, err := s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$set": set}); err != nil {
 		return model.Restaurant{}, err
 	}
+	s.invalidateRestaurant(ctx, rest.ID)
 	if oldKey != "" && oldKey != key {
 		_ = s.Store.Delete(ctx, oldKey)
 	}
@@ -326,7 +379,7 @@ func (s *Service) SetBrandImage(ctx context.Context, actor Actor, kind string, d
 
 // RemoveBrandImage clears the logo or cover photo and cleans up stored bytes.
 func (s *Service) RemoveBrandImage(ctx context.Context, actor Actor, kind string) (model.Restaurant, error) {
-	if err := actor.Allows(model.RoleOwner); err != nil {
+	if err := actor.Need(rbac.SettingsUpdate); err != nil {
 		return model.Restaurant{}, err
 	}
 	prev, err := s.restaurant(ctx, actor.RestaurantID)
@@ -348,6 +401,7 @@ func (s *Service) RemoveBrandImage(ctx context.Context, actor Actor, kind string
 	if _, err := s.c("restaurants").UpdateByID(ctx, actor.RestaurantID, bson.M{"$unset": unset}); err != nil {
 		return model.Restaurant{}, err
 	}
+	s.invalidateRestaurant(ctx, actor.RestaurantID)
 	if oldKey != "" {
 		_ = s.Store.Delete(ctx, oldKey)
 	}
@@ -359,7 +413,7 @@ func (s *Service) RemoveBrandImage(ctx context.Context, actor Actor, kind string
 // MarkOnboarding records a setup step as done or skipped. Step "finish"
 // closes onboarding.
 func (s *Service) MarkOnboarding(ctx context.Context, actor Actor, step, state string) (model.Restaurant, error) {
-	if err := actor.Allows(model.RoleOwner); err != nil {
+	if err := actor.Need(rbac.SettingsUpdate); err != nil {
 		return model.Restaurant{}, err
 	}
 	set := bson.M{}
@@ -385,27 +439,46 @@ func (s *Service) MarkOnboarding(ctx context.Context, actor Actor, step, state s
 	if _, err := s.c("restaurants").UpdateByID(ctx, actor.RestaurantID, bson.M{"$set": set}); err != nil {
 		return model.Restaurant{}, err
 	}
+	s.invalidateRestaurant(ctx, actor.RestaurantID)
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
 	rest.Normalize()
 	return rest, err
 }
 
+// BulkTablesInput creates either numbered tables with an optional prefix
+// ("T1", "Patio 1", …) or an explicit list of custom table names.
+type BulkTablesInput struct {
+	BranchID primitive.ObjectID
+	Count    int
+	Seats    int
+	Prefix   string
+	Labels   []string
+}
+
 // AddTables creates numbered tables ("T1", "T2", …) in a branch, skipping
 // labels that are already taken. With no branch it uses the first one.
 func (s *Service) AddTables(ctx context.Context, actor Actor, branchID primitive.ObjectID, count, seats int) ([]model.Table, error) {
-	if err := actor.Manage(); err != nil {
+	return s.AddTablesWithOptions(ctx, actor, BulkTablesInput{
+		BranchID: branchID,
+		Count:    count,
+		Seats:    seats,
+		Prefix:   "T",
+	})
+}
+
+// AddTablesWithOptions creates either custom-named tables or prefix-numbered tables.
+func (s *Service) AddTablesWithOptions(ctx context.Context, actor Actor, in BulkTablesInput) ([]model.Table, error) {
+	if err := actor.Need(rbac.TablesCreate); err != nil {
 		return nil, err
 	}
-	if count < 1 || count > 100 {
-		return nil, E(400, "Add between 1 and 100 tables at a time.")
-	}
+	seats := in.Seats
 	if seats < 1 || seats > 30 {
 		seats = 4
 	}
 	var branch model.Branch
 	filter := bson.M{"restaurantId": actor.RestaurantID}
-	if !branchID.IsZero() {
-		filter["_id"] = branchID
+	if b := actor.Branch(in.BranchID); !b.IsZero() {
+		filter["_id"] = b
 	}
 	opts := options.FindOne().SetSort(bson.D{{Key: "createdAt", Value: 1}})
 	if err := s.c("branches").FindOne(ctx, filter, opts).Decode(&branch); err != nil {
@@ -417,16 +490,58 @@ func (s *Service) AddTables(ctx context.Context, actor Actor, branchID primitive
 	}
 	taken := map[string]bool{}
 	for _, t := range existing {
-		taken[strings.ToUpper(t.Label)] = true
+		taken[strings.ToUpper(strings.TrimSpace(t.Label))] = true
 	}
+
 	now := s.now()
-	out := make([]model.Table, 0, count)
-	docs := make([]any, 0, count)
-	for n := 1; len(out) < count; n++ {
-		label := "T" + strconv.Itoa(n)
-		if taken[label] {
-			continue
+	var labels []string
+	if len(in.Labels) > 0 {
+		for _, raw := range in.Labels {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if len([]rune(name)) > 40 {
+				return nil, E(400, "Keep table names under 40 characters.")
+			}
+			key := strings.ToUpper(name)
+			if taken[key] {
+				continue
+			}
+			taken[key] = true
+			labels = append(labels, name)
 		}
+		if len(labels) == 0 {
+			return nil, E(400, "Add at least one new table name.")
+		}
+		if len(labels) > 100 {
+			return nil, E(400, "Add up to 100 tables at a time.")
+		}
+	} else {
+		if in.Count < 1 || in.Count > 100 {
+			return nil, E(400, "Add between 1 and 100 tables at a time.")
+		}
+		prefix := strings.TrimLeft(in.Prefix, " \t")
+		if strings.TrimSpace(prefix) == "" {
+			prefix = "T"
+		}
+		if len([]rune(prefix)) > 24 {
+			return nil, E(400, "Keep the table prefix under 24 characters.")
+		}
+		for n := 1; len(labels) < in.Count; n++ {
+			label := prefix + strconv.Itoa(n)
+			key := strings.ToUpper(strings.TrimSpace(label))
+			if taken[key] {
+				continue
+			}
+			taken[key] = true
+			labels = append(labels, label)
+		}
+	}
+
+	out := make([]model.Table, 0, len(labels))
+	docs := make([]any, 0, len(labels))
+	for _, label := range labels {
 		t := model.Table{
 			ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, BranchID: branch.ID,
 			Label: label, Token: auth.RandomHex(8), Seats: seats, Status: "free", CreatedAt: now,

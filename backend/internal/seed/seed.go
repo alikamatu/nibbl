@@ -112,7 +112,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 	tR := table(river, "Table 1", "olive-riverside-1", 4)
 
 	staff := func(name, email, role string, branch primitive.ObjectID) model.Staff {
-		return model.Staff{ID: primitive.NewObjectID(), RestaurantID: olive.ID, BranchID: branch, Name: name, Email: email, PasswordHash: hash, Role: role, Active: true, CreatedAt: now}
+		return model.Staff{ID: primitive.NewObjectID(), RestaurantID: olive.ID, BranchID: branch, Name: name, Email: email, PasswordHash: hash, Role: role, Active: true, CreatedAt: now, EmailVerified: true}
 	}
 	owner := staff("Nia Mensah", "owner@oliveandoak.test", model.RoleOwner, primitive.NilObjectID)
 	manager := staff("Jonah Adeyemi", "manager@oliveandoak.test", model.RoleManager, primitive.NilObjectID)
@@ -316,7 +316,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 	hc := cat(harbour.ID, "Counter", 1)
 	hi := item(harbour.ID, hc.ID, "House soup", "Seasonal", 600, "", false, 1)
 	ht := model.Table{ID: primitive.NewObjectID(), RestaurantID: harbour.ID, BranchID: hb.ID, Label: "Table 1", Token: "harbour-table-1", Seats: 2, Status: "free", CreatedAt: now}
-	hs := model.Staff{ID: primitive.NewObjectID(), RestaurantID: harbour.ID, Name: "Harbour owner", Email: "owner@harbour.test", PasswordHash: hash, Role: model.RoleOwner, Active: true, CreatedAt: now}
+	hs := model.Staff{ID: primitive.NewObjectID(), RestaurantID: harbour.ID, Name: "Harbour owner", Email: "owner@harbour.test", PasswordHash: hash, Role: model.RoleOwner, Active: true, CreatedAt: now, EmailVerified: true}
 
 	for i, raw := range receipts {
 		rec := raw.(model.Receipt)

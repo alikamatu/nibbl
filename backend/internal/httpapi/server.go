@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -15,8 +16,11 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/nibbl-menu/nibbl/internal/auth"
+	"github.com/nibbl-menu/nibbl/internal/cache"
 	"github.com/nibbl-menu/nibbl/internal/config"
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"github.com/nibbl-menu/nibbl/internal/realtime"
 	"github.com/nibbl-menu/nibbl/internal/service"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -24,9 +28,10 @@ import (
 )
 
 type Server struct {
-	Svc *service.Service
-	Cfg config.Config
-	Hub *realtime.Hub
+	Svc   *service.Service
+	Cfg   config.Config
+	Hub   *realtime.Hub
+	Cache cache.Store
 }
 
 type ctxKey int
@@ -35,7 +40,7 @@ const keyClaims ctxKey = 1
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, withClient)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: allowedOrigins(s.Cfg.CORSOrigin),
 		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -52,14 +57,22 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, map[string]string{"status": "ok"})
 	})
 	r.Get("/api/ws", s.ws)
+	r.Post("/api/webhooks/resend", s.resendWebhook)
+	if !s.Cfg.Production() {
+		r.Get("/dev/emails", s.emailPreviews)
+		r.Get("/dev/emails/{kind}", s.emailPreview)
+	}
 	r.Get("/api/files/*", s.files)
 
 	r.Group(func(r chi.Router) {
-		r.Use(newRateLimiter(10, time.Minute).middleware)
+		r.Use(newSharedRateLimiter(s.Cache, "auth", 10, time.Minute).middleware)
 		r.Post("/api/auth/login", s.login)
 		r.Post("/api/auth/signup", s.signup)
+		r.Post("/api/auth/verify", s.verifyEmail)
 		r.Post("/api/auth/forgot", s.forgotPassword)
 		r.Post("/api/auth/reset", s.resetPassword)
+		r.Get("/api/invites/{token}", s.inviteDetails)
+		r.Post("/api/invites/{token}/accept", s.acceptInvite)
 	})
 	r.Post("/api/webhooks/paystack", s.webhook)
 	r.Post("/api/payments/mock/complete", s.mockPay)
@@ -90,69 +103,68 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	r.Group(func(r chi.Router) {
+		// The contact form is public, so it gets its own, tighter limit.
+		r.Use(newSharedRateLimiter(s.Cache, "support", 5, 10*time.Minute).middleware)
+		r.Post("/api/support", s.support)
+	})
+
+	r.Group(func(r chi.Router) {
 		r.Use(s.withStaff)
-		r.Get("/api/me", s.me)
-		r.Get("/api/orders", s.listOrders)
-		r.Patch("/api/orders/{id}/status", s.orderStatus)
-		r.Post("/api/orders/{id}/mark-paid", s.markPaid)
-		r.Post("/api/orders/{id}/cancel", s.cancelOrder)
-		r.Get("/api/categories", s.listCategories)
-		r.Post("/api/categories", s.saveCategory)
-		r.Patch("/api/categories/{id}", s.saveCategory)
-		r.Delete("/api/categories/{id}", s.deleteCategory)
-		r.Get("/api/items", s.listItems)
-		r.Post("/api/items", s.saveItem)
-		r.Patch("/api/items/{id}", s.saveItem)
-		r.Post("/api/items/{id}/photo", s.itemPhoto)
-		r.Post("/api/items/{id}/photos", s.addItemPhoto)
-		r.Delete("/api/items/{id}/photos/{photoID}", s.deleteItemPhoto)
-		r.Post("/api/items/{id}/photos/{photoID}/primary", s.setPrimaryItemPhoto)
-		r.Post("/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", s.setOptionPhoto)
-		r.Delete("/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", s.deleteOptionPhoto)
-		r.Get("/api/tables", s.listTables)
-		r.Post("/api/tables", s.saveTable)
-		r.Patch("/api/tables/{id}", s.saveTable)
-		r.Get("/api/tables/{id}/qr.png", s.tableQR)
-		r.Get("/api/tables/{id}/card.pdf", s.tableCard)
-		r.Get("/api/calls", s.listCalls)
-		r.Post("/api/calls/{id}/ack", s.ackCall)
-		r.Post("/api/calls/{id}/done", s.doneCall)
-		r.Get("/api/coupons", s.listCoupons)
-		r.Post("/api/coupons", s.createCoupon)
-		r.Patch("/api/coupons/{id}", s.updateCoupon)
-		r.Post("/api/coupons/{id}/issue", s.issueCoupon)
-		r.Get("/api/coupon-codes", s.listCodes)
-		r.Post("/api/quiet-hours/detect", s.detectQuiet)
-		r.Put("/api/quiet-hours", s.setQuiet)
-		r.Get("/api/customers", s.customers)
-		r.Get("/api/customers/{id}", s.customer)
-		r.Patch("/api/customers/{id}", s.patchCustomer)
-		r.Get("/api/campaigns", s.campaigns)
-		r.Post("/api/campaigns", s.sendCampaign)
-		r.Get("/api/messages", s.messages)
-		r.Get("/api/analytics", s.analytics)
-		r.Get("/api/feedback", s.listFeedback)
-		r.Post("/api/feedback/{id}/seen", s.seeFeedback)
-		r.Get("/api/receipts", s.searchReceipts)
-		r.Post("/api/receipts/{id}/resend", s.resend)
-		r.Get("/api/statements", s.statement)
-		r.Get("/api/staff", s.listStaff)
-		r.Post("/api/staff", s.saveStaff)
-		r.Patch("/api/staff/{id}", s.saveStaff)
-		r.Get("/api/branches", s.branches)
-		r.Post("/api/branches", s.saveBranch)
-		r.Patch("/api/branches/{id}", s.saveBranch)
-		r.Get("/api/settings", s.getSettings)
-		r.Put("/api/settings", s.putSettings)
-		r.Patch("/api/profile", s.patchProfile)
-		r.Post("/api/profile/{kind}", s.brandImage)
-		r.Delete("/api/profile/{kind}", s.removeBrandImage)
-		r.Put("/api/onboarding/{step}", s.onboardingStep)
-		r.Post("/api/tables/bulk", s.addTables)
+		s.mountStaffRoutes(r)
 	})
 	return r
 }
 
+// withClient passes the caller's IP and browser to the service, for the
+// "when and where" lines in security emails.
+func withClient(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(ip); err == nil {
+			ip = host
+		}
+		ua := r.UserAgent()
+		if len(ua) > 512 {
+			ua = ua[:512]
+		}
+		ctx := service.WithClient(r.Context(), service.Client{IP: ip, UserAgent: ua})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// resendWebhook takes delivery events from Resend. Only signed requests count.
+func (s *Server) resendWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Couldn't read the event."})
+		return
+	}
+	if err := messaging.VerifyWebhook(s.Cfg.ResendWebhookSecret, r.Header, body, time.Now()); err != nil {
+		writeJSON(w, 401, map[string]string{"error": "Signature doesn't match."})
+		return
+	}
+	var ev messaging.WebhookEvent
+	if err := json.Unmarshal(body, &ev); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Couldn't read the event."})
+		return
+	}
+	if err := s.Svc.RecordEmailEvent(r.Context(), ev); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// unverifiedOK are the routes someone can use before confirming their email.
+var unverifiedOK = map[string]bool{
+	"/api/me": true, "/api/account": true, "/api/auth/verify/resend": true,
+	"/api/auth/email": true, "/api/auth/logout-all": true,
+}
+
+// withStaff accepts a staff token only while the account is active and the
+// token's session version is current. Role and branch come from the account,
+// so a change by the owner applies at once. Until the email is confirmed,
+// only the routes in unverifiedOK work.
 func (s *Server) withStaff(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, err := auth.Tokens{Secret: []byte(s.Cfg.JWTSecret)}.Parse(bearer(r))
@@ -160,20 +172,49 @@ func (s *Server) withStaff(next http.Handler) http.Handler {
 			writeJSON(w, 401, map[string]string{"error": "Sign in to continue."})
 			return
 		}
+		sid, err := primitive.ObjectIDFromHex(claims.StaffID)
+		if err != nil {
+			writeJSON(w, 401, map[string]string{"error": "Sign in to continue."})
+			return
+		}
+		st, err := s.Svc.CheckSession(r.Context(), sid, claims.SessionVersion)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if !st.EmailVerified && !unverifiedOK[r.URL.Path] {
+			writeJSON(w, 403, map[string]string{"error": "Confirm your email to continue.", "code": "email_unverified"})
+			return
+		}
+		if st.RestaurantID.Hex() != claims.RestaurantID {
+			writeJSON(w, 401, map[string]string{"error": "Sign in to continue."})
+			return
+		}
+		// Role, branch and permissions come from the database on every request,
+		// so a change applies at once, not when the token expires.
+		actor, err := s.Svc.ActorFor(r.Context(), st)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		claims.Role = st.Role
+		claims.BranchID = ""
+		if !st.BranchID.IsZero() {
+			claims.BranchID = st.BranchID.Hex()
+		}
 		ctx := context.WithValue(r.Context(), keyClaims, claims)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(withActor(ctx, actor)))
 	})
 }
 
+// actor is the signed-in staff member, set by withStaff. Off a staff route it
+// is an empty actor with no permissions, so nothing is allowed by mistake.
 func (s *Server) actor(r *http.Request) service.Actor {
-	c := r.Context().Value(keyClaims).(*auth.Claims)
-	rid, _ := primitive.ObjectIDFromHex(c.RestaurantID)
-	sid, _ := primitive.ObjectIDFromHex(c.StaffID)
-	var bid primitive.ObjectID
-	if c.BranchID != "" {
-		bid, _ = primitive.ObjectIDFromHex(c.BranchID)
+	a, _ := r.Context().Value(keyActor).(service.Actor)
+	if a.Perms == nil {
+		a.Perms = rbac.Set{}
 	}
-	return service.Actor{RestaurantID: rid, StaffID: sid, BranchID: bid, Role: c.Role}
+	return a
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +227,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Svc.Login(r.Context(), in.Email, in.Password)
+	out = s.Svc.WithAccess(r.Context(), out, err)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -200,6 +242,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Svc.Signup(r.Context(), in)
+	out = s.Svc.WithAccess(r.Context(), out, err)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -233,11 +276,93 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Svc.ResetPassword(r.Context(), in.Token, in.Password)
+	out = s.Svc.WithAccess(r.Context(), out, err)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) verifyEmail(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.VerifyEmail(r.Context(), in.Token)
+	out = s.Svc.WithAccess(r.Context(), out, err)
+	s.ok(w, out, err)
+}
+
+func (s *Server) resendVerification(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.ResendVerification(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) changeEmail(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.ChangeUnverifiedEmail(r.Context(), s.actor(r), in.Email)
+	out = s.Svc.WithAccess(r.Context(), out, err)
+	s.ok(w, out, err)
+}
+
+func (s *Server) account(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.Account(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.ChangePassword(r.Context(), s.actor(r), in.Current, in.Password)
+	out = s.Svc.WithAccess(r.Context(), out, err)
+	s.ok(w, out, err)
+}
+
+func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.SignOutEverywhere(r.Context(), s.actor(r))
+	out = s.Svc.WithAccess(r.Context(), out, err)
+	s.ok(w, out, err)
+}
+
+func (s *Server) newsletter(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On bool `json:"on"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.SetNewsletter(r.Context(), s.actor(r), in.On)
+	s.ok(w, out, err)
+}
+
+func (s *Server) support(w http.ResponseWriter, r *http.Request) {
+	var in service.SupportInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	if err := s.Svc.SubmitSupport(r.Context(), in); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"message": "Thanks. We'll reply by email."})
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +373,11 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	branches, _ := s.Svc.ListBranches(r.Context(), a)
-	writeJSON(w, 200, map[string]any{"restaurant": rest, "branches": branches, "role": a.Role})
+	st, _ := s.Svc.Account(r.Context(), a)
+	writeJSON(w, 200, map[string]any{
+		"restaurant": rest, "branches": branches, "role": a.Role, "staff": st,
+		"roleName": s.Svc.RoleName(r.Context(), st), "permissions": a.Perms.Strings(),
+	})
 }
 
 func (s *Server) menu(w http.ResponseWriter, r *http.Request) {
@@ -779,11 +908,17 @@ func (s *Server) saveTable(w http.ResponseWriter, r *http.Request) {
 		Label    string `json:"label"`
 		Seats    int    `json:"seats"`
 	}
-	_ = readJSON(r, &in)
-	bid, err := primitive.ObjectIDFromHex(in.BranchID)
-	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "Choose a branch."})
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
 		return
+	}
+	var bid primitive.ObjectID
+	if in.BranchID != "" {
+		var err error
+		if bid, err = primitive.ObjectIDFromHex(in.BranchID); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "Choose a branch."})
+			return
+		}
 	}
 	var id primitive.ObjectID
 	if raw := chi.URLParam(r, "id"); raw != "" {
@@ -1063,6 +1198,56 @@ func (s *Server) saveStaff(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, out, err)
 }
 
+func (s *Server) resendStaffInvite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "That team member")
+	if !ok {
+		return
+	}
+	out, err := s.Svc.ResendInvite(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) cancelStaffInvite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "That team member")
+	if !ok {
+		return
+	}
+	if err := s.Svc.CancelInvite(r.Context(), s.actor(r), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) sendStaffPasswordReset(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "That team member")
+	if !ok {
+		return
+	}
+	out, err := s.Svc.SendPasswordReset(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) inviteDetails(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.InviteDetails(r.Context(), chi.URLParam(r, "token"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
+	var in service.AcceptInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "That didn't go through. Please try again."})
+		return
+	}
+	out, err := s.Svc.AcceptInvite(r.Context(), chi.URLParam(r, "token"), in)
+	out = s.Svc.WithAccess(r.Context(), out, err)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 func (s *Server) branches(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Svc.ListBranches(r.Context(), s.actor(r))
 	s.ok(w, out, err)
@@ -1088,8 +1273,8 @@ func (s *Server) saveBranch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	a := s.actor(r)
-	if a.Role != model.RoleOwner && a.Role != model.RoleManager {
-		writeJSON(w, 403, map[string]string{"error": "You don't have access to that."})
+	if err := a.Need(rbac.SettingsView); err != nil {
+		s.fail(w, err)
 		return
 	}
 	rest, err := s.Svc.Restaurant(r.Context(), a.RestaurantID)
@@ -1150,9 +1335,11 @@ func (s *Server) onboardingStep(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addTables(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		BranchID string `json:"branchId"`
-		Count    int    `json:"count"`
-		Seats    int    `json:"seats"`
+		BranchID string   `json:"branchId"`
+		Count    int      `json:"count"`
+		Seats    int      `json:"seats"`
+		Prefix   string   `json:"prefix"`
+		Labels   []string `json:"labels"`
 	}
 	_ = readJSON(r, &in)
 	var bid primitive.ObjectID
@@ -1163,7 +1350,13 @@ func (s *Server) addTables(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := s.Svc.AddTables(r.Context(), s.actor(r), bid, in.Count, in.Seats)
+	out, err := s.Svc.AddTablesWithOptions(r.Context(), s.actor(r), service.BulkTablesInput{
+		BranchID: bid,
+		Count:    in.Count,
+		Seats:    in.Seats,
+		Prefix:   in.Prefix,
+		Labels:   in.Labels,
+	})
 	s.ok(w, out, err)
 }
 
@@ -1247,9 +1440,16 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		raw = bearer(r)
 	}
 	var restID, tableID string
+	var staff *service.Actor // nil for guests
 	tokens := auth.Tokens{Secret: []byte(s.Cfg.JWTSecret)}
 	if claims, err := tokens.Parse(raw); err == nil && claims.Kind == "staff" {
+		a, ok := s.liveActor(r.Context(), claims)
+		if !ok {
+			writeJSON(w, 401, map[string]string{"error": "Sign in to continue."})
+			return
+		}
 		restID = claims.RestaurantID
+		staff = &a
 	} else {
 		tc, err := s.Svc.TableByToken(r.Context(), raw)
 		if err != nil {
@@ -1270,6 +1470,10 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.Hub.Subscribe(restID, tableID)
 	defer unsub()
 	ctx := r.Context()
+	// Staff access is checked again every so often, so a removed permission,
+	// deactivation or sign-out-everywhere also closes open live connections.
+	recheck := time.NewTicker(30 * time.Second)
+	defer recheck.Stop()
 	go func() {
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {
@@ -1281,9 +1485,26 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-recheck.C:
+			if staff == nil {
+				continue
+			}
+			claims, _ := tokens.Parse(raw)
+			a, ok := s.liveActor(ctx, claims)
+			if !ok {
+				conn.Close(websocket.StatusPolicyViolation, "signed out")
+				return
+			}
+			staff = &a
 		case ev, ok := <-ch:
 			if !ok {
 				return
+			}
+			if staff != nil && !wsAllowed(*staff, ev.Type) {
+				continue
+			}
+			if staff == nil && ev.Type == "feedback.created" {
+				continue
 			}
 			b, _ := json.Marshal(ev)
 			if err := conn.Write(ctx, websocket.MessageText, b); err != nil {
@@ -1304,7 +1525,16 @@ func (s *Server) ok(w http.ResponseWriter, v any, err error) {
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	var op *service.OpError
 	if errors.As(err, &op) {
-		writeJSON(w, op.Code, map[string]string{"error": op.Msg})
+		body := map[string]string{"error": op.Msg}
+		if op.Reason != "" {
+			body["code"] = op.Reason
+		} else if op.Code == 403 {
+			body["code"] = "forbidden"
+		}
+		if op.Perm != "" {
+			body["permission"] = op.Perm
+		}
+		writeJSON(w, op.Code, body)
 		return
 	}
 	if errors.Is(err, mongo.ErrNoDocuments) {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { PageHeader, staffApi, useCurrency } from "@/components/dash/Shell";
-import { Alert, Skeleton } from "@/components/ui";
+import { Alert, DateRangePicker, Skeleton, formatCompactRange } from "@/components/ui";
 import { money } from "@/lib/format";
 
 type Report = {
@@ -19,21 +19,50 @@ type Report = {
   peakHours: { hour: number; orders: number }[];
 };
 
+function initialRange() {
+  const to = new Date();
+  to.setHours(0, 0, 0, 0);
+  const from = new Date(to);
+  from.setDate(from.getDate() - 29);
+  return { from, to };
+}
+
 export default function AnalyticsPage() {
+  const [range, setRange] = useState(initialRange);
   const [report, setReport] = useState<Report | null>(null);
   const [err, setErr] = useState("");
   const currency = useCurrency();
+
   useEffect(() => {
-    const to = new Date();
-    const from = new Date(to.getTime() - 30 * 24 * 3600 * 1000);
-    staffApi<Report>(`/api/analytics?from=${from.toISOString()}&to=${to.toISOString()}`)
+    setReport(null);
+    setErr("");
+    const fromIso = new Date(
+      range.from.getFullYear(),
+      range.from.getMonth(),
+      range.from.getDate(),
+      0,
+      0,
+      0
+    ).toISOString();
+    const toIso = new Date(
+      range.to.getFullYear(),
+      range.to.getMonth(),
+      range.to.getDate(),
+      23,
+      59,
+      59,
+      999
+    ).toISOString();
+    staffApi<Report>(`/api/analytics?from=${fromIso}&to=${toIso}`)
       .then(setReport)
       .catch((e) => setErr(e.message));
-  }, []);
+  }, [range]);
+
   const header = (
     <PageHeader
       title="Analytics"
-      description="The last 30 days. Return rate is guests who came back, divided by guests who ordered."
+      description={`${formatCompactRange(range.from, range.to)}. Return rate is guests who came back, divided by guests who ordered.`}
+      actions={<DateRangePicker value={range} onChange={setRange} maxDate={new Date()} />}
     />
   );
   if (err)

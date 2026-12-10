@@ -12,6 +12,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
 	"github.com/nibbl-menu/nibbl/internal/pay"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -52,9 +53,21 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 		now := s.now()
 		order.PaymentStatus = model.PayLater
 		order.UpdatedAt = now
-		_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"paymentStatus": model.PayLater, "updatedAt": now}})
+		set := bson.M{"paymentStatus": model.PayLater, "updatedAt": now}
+		promoted := order.Status == model.OrderAwaitingPayment
+		if promoted {
+			order.Status = model.OrderNew
+			set["status"] = model.OrderNew
+		}
+		_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set})
+		if err != nil {
+			return PayStart{}, err
+		}
+		if promoted {
+			_, _ = s.c("tables").UpdateByID(ctx, order.TableID, bson.M{"$set": bson.M{"status": "occupied"}})
+		}
 		s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
-		return PayStart{Order: order}, err
+		return PayStart{Order: order}, nil
 	}
 	amount := order.Total
 	if splitID != "" {
@@ -130,7 +143,7 @@ func (s *Service) settleFree(ctx context.Context, order model.Order) (PayStart, 
 }
 
 func (s *Service) MarkCounterPaid(ctx context.Context, actor Actor, orderID primitive.ObjectID) (model.Order, *model.Receipt, error) {
-	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter); err != nil {
+	if err := actor.Need(rbac.OrdersPayment); err != nil {
 		return model.Order{}, nil, err
 	}
 	order, err := s.ownOrder(ctx, actor, orderID)
@@ -244,7 +257,12 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	if outReceipt != nil && outReceipt.PDFKey == "" {
 		s.attachPDF(ctx, outReceipt)
 	}
-	s.emit(outOrder.RestaurantID, outOrder.TableID, "orders.changed", outOrder)
+	if outOrder.Status != model.OrderAwaitingPayment {
+		if outOrder.Status == model.OrderNew {
+			_, _ = s.c("tables").UpdateByID(ctx, outOrder.TableID, bson.M{"$set": bson.M{"status": "occupied"}})
+		}
+		s.emit(outOrder.RestaurantID, outOrder.TableID, "orders.changed", outOrder)
+	}
 	return outOrder, outReceipt, nil
 }
 
@@ -356,14 +374,19 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 	order.PaymentMethod = method
 	order.PaidAt = &now
 	order.UpdatedAt = now
-	if _, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{
+	set := bson.M{
 		"paymentStatus": model.PayPaid,
 		"paymentMethod": method,
 		"paidAt":        now,
 		"updatedAt":     now,
 		"splits":        order.Splits,
 		"guestName":     order.GuestName,
-	}}); err != nil {
+	}
+	if order.Status == model.OrderAwaitingPayment {
+		order.Status = model.OrderNew
+		set["status"] = model.OrderNew
+	}
+	if _, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set}); err != nil {
 		return nil, err
 	}
 	if hasGuest && profile.Consent && model.PlanAtLeast(rest.Plan, model.PlanPro) {

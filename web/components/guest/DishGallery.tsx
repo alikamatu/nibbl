@@ -125,9 +125,7 @@ export function DishGallery({
               aria-label={s.caption || `Photo ${idx + 1}`}
               aria-current={idx === safeIndex ? "true" : undefined}
               className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-[14px] bg-[#e6ebf2] transition ${
-                idx === safeIndex
-                  ? "ring-2 ring-[#2e5bff] ring-offset-2 ring-offset-[#f6f8fb]"
-                  : "opacity-70 hover:opacity-100"
+                idx === safeIndex ? "guest-thumb-active" : "opacity-70 hover:opacity-100"
               }`}
             >
               <img

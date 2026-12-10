@@ -5,6 +5,7 @@ import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Sh
 import {
   Badge,
   Button,
+  DatePicker,
   EmptyState,
   Field,
   Input,
@@ -13,9 +14,11 @@ import {
   SkeletonRows,
   Switch,
   useToast,
+  type DatePreset,
 } from "@/components/ui";
 import { IconPlus, IconTicket } from "@/components/ui/icons";
 import { money } from "@/lib/format";
+import { useAccess } from "@/lib/rbac";
 
 type Coupon = {
   id: string;
@@ -35,16 +38,34 @@ type Code = {
   guestProfileId?: string;
 };
 
+const expiryPresets: DatePreset[] = [
+  {
+    label: "In 7 days",
+    date: () => new Date(Date.now() + 7 * 86400000),
+  },
+  {
+    label: "In 30 days",
+    date: () => new Date(Date.now() + 30 * 86400000),
+  },
+  {
+    label: "In 90 days",
+    date: () => new Date(Date.now() + 90 * 86400000),
+  },
+];
+
 const blank = {
   name: "",
   kind: "percent" as "percent" | "fixed",
   value: "15",
   minSpend: "",
   quietOnly: true,
+  expiresDate: null as Date | null,
+  expiresTime: "23:59",
 };
 
 export default function CouponsPage() {
   const toast = useToast();
+  const { can } = useAccess();
   const currency = useCurrency();
   const [coupons, setCoupons] = useState<Coupon[] | null>(null);
   const [codes, setCodes] = useState<Code[]>([]);
@@ -83,6 +104,19 @@ export default function CouponsPage() {
     if (Object.keys(next).length) return;
     setBusy("create");
     try {
+      let expiresAt: string | undefined;
+      if (form.expiresDate) {
+        const [hh, mm] = (form.expiresTime || "23:59").split(":").map(Number);
+        const dt = new Date(
+          form.expiresDate.getFullYear(),
+          form.expiresDate.getMonth(),
+          form.expiresDate.getDate(),
+          Number.isFinite(hh) ? hh : 23,
+          Number.isFinite(mm) ? mm : 59,
+          0
+        );
+        expiresAt = dt.toISOString();
+      }
       await staffApi("/api/coupons", {
         method: "POST",
         body: JSON.stringify({
@@ -91,6 +125,7 @@ export default function CouponsPage() {
           // Percentages are whole numbers; fixed amounts and minimums are in minor units.
           value: form.kind === "percent" ? Math.round(value) : Math.round(value * 100),
           minSpend: Math.round(min * 100),
+          expiresAt,
           quietOnly: form.quietOnly,
           oneTime: true,
           active: true,
@@ -132,19 +167,23 @@ export default function CouponsPage() {
         description="A percentage or a fixed amount, with a minimum spend and one use per guest."
         actions={
           <>
-            <Button variant="white" loading={busy === "detect"} onClick={detect}>
-              Quiet hours
-            </Button>
-            <Button
-              leading={<IconPlus size={18} />}
-              onClick={() => {
-                setForm(blank);
-                setErrs({});
-                setOpen(true);
-              }}
-            >
-              New offer
-            </Button>
+            {can("coupons.update") ? (
+              <Button variant="white" loading={busy === "detect"} onClick={detect}>
+                Quiet hours
+              </Button>
+            ) : null}
+            {can("coupons.create") ? (
+              <Button
+                leading={<IconPlus size={18} />}
+                onClick={() => {
+                  setForm(blank);
+                  setErrs({});
+                  setOpen(true);
+                }}
+              >
+                New offer
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -264,6 +303,19 @@ export default function CouponsPage() {
               />
             </Field>
           </div>
+          <Field label="Expiry date & time" optional hint="Leave empty if the offer stays open.">
+            <DatePicker
+              value={form.expiresDate}
+              onChange={(expiresDate) => setForm({ ...form, expiresDate })}
+              minDate={new Date()}
+              presets={expiryPresets}
+              showTime
+              timeValue={form.expiresTime}
+              onTimeChange={(expiresTime) => setForm({ ...form, expiresTime })}
+              placeholder="No expiry"
+              sheetTitle="Offer expiry"
+            />
+          </Field>
           <Switch
             card
             label="Quiet hours only"

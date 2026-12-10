@@ -5,6 +5,7 @@ import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
 import { Badge, Button, EmptyState, SkeletonRows, useToast } from "@/components/ui";
 import { IconBell } from "@/components/ui/icons";
 import { when } from "@/lib/format";
+import { useAccess } from "@/lib/rbac";
 
 type Call = {
   id: string;
@@ -21,6 +22,7 @@ const statusName = (s: string) => (s === "open" ? "Waiting" : s === "done" ? "Do
 
 export default function CallsPage() {
   const toast = useToast();
+  const { can } = useAccess();
   const [data, setData] = useState<{ calls: Call[]; averageResponseSeconds: number } | null>(null);
   const [busy, setBusy] = useState("");
   async function load() {
@@ -32,8 +34,16 @@ export default function CallsPage() {
   }
   useEffect(() => {
     void load();
+    const onLive = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === "calls.changed") void load();
+    };
+    window.addEventListener("nibbl:live", onLive);
     const t = setInterval(() => void load(), 4000);
-    return () => clearInterval(t);
+    return () => {
+      window.removeEventListener("nibbl:live", onLive);
+      clearInterval(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   async function act(c: Call, done: boolean) {
@@ -100,7 +110,7 @@ export default function CallsPage() {
               <Badge tone={statusTone(c.status)} dot live={c.status === "open"}>
                 {statusName(c.status)}
               </Badge>
-              {c.status !== "done" ? (
+              {c.status !== "done" && can("calls.update") ? (
                 <div className="flex w-full gap-2 sm:w-auto">
                   {c.status === "open" ? (
                     <Button

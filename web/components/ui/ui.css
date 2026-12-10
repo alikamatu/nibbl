@@ -454,7 +454,7 @@
 
 .u-pop {
   position: fixed;
-  z-index: 90;
+  z-index: 105;
   overflow: hidden;
   border-radius: 20px;
   background: #fff;
@@ -1356,6 +1356,210 @@
 }
 .u-stagger > *:nth-child(n + 7) {
   animation-delay: 240ms;
+}
+
+/* ---------- Calendar & Time Picker (Clean Scan) ---------- */
+
+.u-cal {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  color: var(--ui-ink);
+}
+.u-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.u-cal-month {
+  font-family: var(--font-heading), system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-ink);
+}
+.u-cal-nav {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--ui-fill);
+  color: var(--ui-ink);
+  transition:
+    background-color 0.2s var(--ui-ease),
+    transform 0.2s var(--ui-ease);
+}
+.u-cal-nav:hover {
+  background: var(--ui-fill-2);
+}
+.u-cal-nav:active {
+  transform: scale(0.93);
+}
+.u-cal-nav:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-ring);
+}
+.u-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ui-faint);
+}
+.u-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 4px;
+}
+.u-cal-day {
+  position: relative;
+  display: grid;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-ink);
+  transition:
+    background-color 0.2s var(--ui-ease),
+    color 0.2s var(--ui-ease),
+    transform 0.2s var(--ui-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.u-cal-day:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--ui-fill);
+}
+.u-cal-day:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.u-cal-day:focus-visible {
+  outline: none;
+  box-shadow: var(--ui-ring);
+  z-index: 1;
+}
+.u-cal-day[data-outside="true"] {
+  color: var(--ui-faint);
+  opacity: 0.55;
+}
+.u-cal-day:disabled {
+  color: var(--ui-faint);
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.u-cal-day[data-in-range="true"] {
+  border-radius: 0;
+  background: rgba(46, 91, 255, 0.11);
+  color: var(--ui-ink);
+}
+.u-cal-day[data-range-start="true"] {
+  border-radius: 12px 0 0 12px;
+}
+.u-cal-day[data-range-end="true"] {
+  border-radius: 0 12px 12px 0;
+}
+.u-cal-day[data-range-start="true"][data-range-end="true"] {
+  border-radius: 12px;
+}
+.u-cal-day[data-selected="true"] {
+  background: var(--ui-blue);
+  color: #fff;
+  box-shadow: 0 8px 18px -10px rgba(46, 91, 255, 0.85);
+}
+.u-cal-day[data-today="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ui-blue);
+}
+.u-cal-day[data-selected="true"][data-today="true"]::after {
+  background: var(--ui-lime);
+}
+.u-cal-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.u-cal-preset {
+  height: 30px;
+  border-radius: 999px;
+  padding: 0 11px;
+  background: var(--ui-fill);
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 600;
+  transition:
+    background-color 0.2s,
+    color 0.2s;
+}
+.u-cal-preset:hover {
+  background: var(--ui-fill-2);
+}
+.u-cal-preset[data-active="true"] {
+  background: var(--ui-ink);
+  color: var(--ui-lime);
+}
+
+.u-time-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  color: var(--ui-ink);
+}
+.u-time-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 16px;
+  background: var(--ui-ink);
+  padding: 12px 14px;
+  color: #fff;
+}
+.u-time-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.u-time-col {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+.u-time-opt {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-ink);
+  background: transparent;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.u-time-opt:hover {
+  background: var(--ui-fill);
+}
+.u-time-opt[data-selected="true"] {
+  background: var(--ui-blue);
+  color: #fff;
 }
 
 @media (prefers-reduced-motion: reduce) {

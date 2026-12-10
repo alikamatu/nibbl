@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Field, FormAlert, PasswordField, Submit } from "@/components/auth/Fields";
-import { auth, safeNext, saveSession } from "@/lib/session";
+import { auth, landingFor, saveSession } from "@/lib/session";
 
-const showDemo = process.env.NEXT_PUBLIC_SHOW_DEMO_LOGIN !== "false";
+const reasons: Record<string, string> = {
+  "signed-out": "You've been signed out. Sign in again to continue.",
+  "password-changed": "Your password was changed. Sign in with the new one.",
+};
 
 export function LoginForm() {
   const router = useRouter();
@@ -14,17 +17,28 @@ export function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
+  const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const notice = reasons[params.get("reason") || ""];
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
+    setLocked(false);
+    if (!email.trim() || !password) {
+      setErr("Enter your email and password.");
+      return;
+    }
     setBusy(true);
     try {
-      saveSession(await auth.login(email, password));
-      router.push(safeNext(params.get("next")));
+      const res = await auth.login(email.trim(), password);
+      saveSession(res);
+      router.push(landingFor(res, params.get("next")));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "That email and password don't match.");
+      const msg = e instanceof Error ? e.message : "That email and password don't match.";
+      setErr(msg);
+      setLocked(msg.startsWith("Too many"));
+      setPassword("");
       setBusy(false);
     }
   }
@@ -41,14 +55,27 @@ export function LoginForm() {
         For the team at the restaurant. Guests never need a password.
       </p>
 
-      <form onSubmit={submit} className="mt-8 grid gap-5" noValidate={false}>
-        <FormAlert>{err}</FormAlert>
+      <form onSubmit={submit} className="mt-8 grid gap-5" noValidate>
+        {notice && !err ? <FormAlert tone="info">{notice}</FormAlert> : null}
+        <FormAlert>
+          {err}
+          {locked ? (
+            <>
+              {" "}
+              <Link href="/forgot-password" className="font-semibold underline">
+                Reset it now
+              </Link>
+            </>
+          ) : null}
+        </FormAlert>
         <Field
           label="Email"
           type="email"
           name="email"
-          autoComplete="email"
+          autoComplete="username"
           inputMode="email"
+          autoCapitalize="none"
+          spellCheck={false}
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
@@ -73,32 +100,14 @@ export function LoginForm() {
         <Submit busy={busy}>Sign in</Submit>
       </form>
 
-      {showDemo ? (
-        <div className="demo-box">
-          <div>
-            <p className="font-semibold">Trying Nibbl?</p>
-            <p className="text-sm text-slate">
-              Sign in as the owner of the sample restaurant, Olive &amp; Oak.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="u-btn u-btn-white u-btn-sm"
-            onClick={() => {
-              setEmail("owner@oliveandoak.test");
-              setPassword("nibbl-demo");
-            }}
-          >
-            Use demo account
-          </button>
-        </div>
-      ) : null}
-
       <p className="mt-8 text-center text-[15px] text-slate">
         New to Nibbl?{" "}
         <Link href="/signup" className="font-semibold text-scan hover:underline">
           Create an account
         </Link>
+      </p>
+      <p className="auth-help">
+        Can&apos;t get in? <Link href="/support">Contact support</Link>
       </p>
     </div>
   );

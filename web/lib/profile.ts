@@ -1,3 +1,5 @@
+import type { BrandSurface } from "./brandTheme";
+
 export type Socials = {
   instagram?: string;
   facebook?: string;
@@ -38,6 +40,9 @@ export type RestaurantProfile = {
   messageCredits: number;
   logoUrl?: string;
   coverUrl?: string;
+  brandColor?: string;
+  brandAccent?: string;
+  brandSurface?: BrandSurface;
   description?: string;
   contactEmail?: string;
   whatsapp?: string;
@@ -61,7 +66,7 @@ export const ONBOARDING_STEPS: OnboardingStepMeta[] = [
     key: "brand",
     title: "Your brand",
     shortTitle: "Brand",
-    subtitle: "Your logo, restaurant name, and one-line intro for guests.",
+    subtitle: "Your logo, restaurant name, brand colors, and one-line intro for guests.",
     skippable: false,
   },
   {
@@ -103,7 +108,7 @@ export const ONBOARDING_STEPS: OnboardingStepMeta[] = [
     key: "tables",
     title: "Your first tables",
     shortTitle: "Tables & QR",
-    subtitle: "Create numbered tables at once with QR cards ready to print.",
+    subtitle: "Name and create your tables with QR cards ready to print.",
     skippable: true,
   },
   {

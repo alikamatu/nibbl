@@ -34,5 +34,29 @@ services:
           }
         '
 
+  # Optional shared cache & rate-limit store for multi-instance API deployments.
+  # Point REDIS_URL=redis://127.0.0.1:6379/0 in .env to enable.
+  redis:
+    image: redis:7-alpine
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   nibbl-mongo:

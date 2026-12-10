@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -36,6 +37,8 @@ type SignupInput struct {
 	Email          string `json:"email"`
 	Password       string `json:"password"`
 	Currency       string `json:"currency"`
+	AcceptTerms    bool   `json:"acceptTerms"`
+	Newsletter     bool   `json:"newsletter"`
 }
 
 // PasswordReset is one emailed reset link. Only the SHA-256 of the token is stored.
@@ -54,6 +57,13 @@ type ResetRequest struct {
 	DevLink string `json:"devLink,omitempty"`
 }
 
+// TermsVersion is the date of the Terms of Service and Privacy Policy a new
+// account accepts. Change it when either document changes.
+const TermsVersion = "2026-12-09"
+
+// sessionTTL is how long a sign-in lasts on one device.
+const sessionTTL = 7 * 24 * time.Hour
+
 var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 
 func validPassword(pw string) error {
@@ -62,6 +72,27 @@ func validPassword(pw string) error {
 	}
 	if len(pw) > MaxPasswordLen {
 		return E(400, fmt.Sprintf("Use a password of at most %d characters.", MaxPasswordLen))
+	}
+	if commonPassword(pw) {
+		return E(400, "That password is too common. Try a longer phrase only you would use.")
+	}
+	return nil
+}
+
+// strongPassword adds the checks that need to know who the password is for.
+func strongPassword(pw, email string, words ...string) error {
+	if err := validPassword(pw); err != nil {
+		return err
+	}
+	lower := strings.ToLower(pw)
+	if local, _, ok := strings.Cut(email, "@"); ok && len(local) >= 4 && strings.Contains(lower, strings.ToLower(local)) {
+		return E(400, "Don't use your email address in your password.")
+	}
+	for _, w := range words {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if len(w) >= 4 && lower == w {
+			return E(400, "Don't use your name or your restaurant's name as your password.")
+		}
 	}
 	return nil
 }
@@ -135,8 +166,10 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 		return LoginResult{}, E(400, "That email doesn't look right.")
 	case !currencyRe.MatchString(currency):
 		return LoginResult{}, E(400, "Use a three-letter currency code, like GHS.")
+	case !in.AcceptTerms:
+		return LoginResult{}, E(400, "Accept the Terms of Service and Privacy Policy to create an account.")
 	}
-	if err := validPassword(in.Password); err != nil {
+	if err := strongPassword(in.Password, email, in.Name, in.RestaurantName); err != nil {
 		return LoginResult{}, err
 	}
 	taken, err := s.c("staff").CountDocuments(ctx, bson.M{"email": email})
@@ -167,6 +200,11 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	owner := model.Staff{
 		ID: primitive.NewObjectID(), RestaurantID: rest.ID, Name: in.Name, Email: email,
 		PasswordHash: hash, Role: model.RoleOwner, Active: true, CreatedAt: now,
+		EmailVerified: false, TermsAcceptedAt: &now, TermsVersion: TermsVersion,
+		Newsletter: in.Newsletter, PasswordChangedAt: &now,
+	}
+	if in.Newsletter {
+		owner.NewsletterAt = &now
 	}
 	err = s.tx(ctx, func(sc mongo.SessionContext) error {
 		if _, err := s.c("restaurants").InsertOne(sc, rest); err != nil {
@@ -184,11 +222,21 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	if err != nil {
 		return LoginResult{}, err
 	}
-	tok, err := auth.Tokens{Secret: []byte(s.Cfg.JWTSecret)}.SignStaff(owner, 7*24*time.Hour)
+	tok, err := auth.Tokens{Secret: []byte(s.Cfg.JWTSecret)}.SignStaff(owner, sessionTTL)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{Token: tok, Staff: owner, Restaurant: rest, Branches: []model.Branch{branch}}, nil
+	out := LoginResult{Token: tok, Staff: owner, Restaurant: rest, Branches: []model.Branch{branch}}
+	// The account exists even if the email fails; the person can resend it.
+	if link, err := s.sendVerification(ctx, owner, false); err != nil {
+		log.Printf("verification email: %v", err)
+	} else if s.Cfg.DevReturnOTP {
+		out.DevLink = link
+	}
+	if in.Newsletter {
+		s.syncNewsletter(ctx, owner)
+	}
+	return out, nil
 }
 
 func resetHash(token string) string {
@@ -225,8 +273,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) (Reset
 		return ResetRequest{}, err
 	}
 	link := fmt.Sprintf("%s/reset-password?token=%s", s.Cfg.AppBaseURL, token)
-	body := fmt.Sprintf("Hi %s, use this link to choose a new Nibbl password. It works once and expires in one hour: %s\n\nIf you didn't ask for this, you can ignore this email.", st.Name, link)
-	if err := s.deliver(ctx, model.Message{RestaurantID: st.RestaurantID, Channel: "email", To: st.Email, Body: body, Kind: "password_reset"}); err != nil {
+	if err := s.sendEmail(ctx, st, s.brand().PasswordReset(person(st), link, s.origin(ctx)), reset.ID.Hex()); err != nil {
 		return ResetRequest{}, err
 	}
 	out := ResetRequest{}
@@ -263,9 +310,15 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) (Lo
 		return LoginResult{}, err
 	}
 	var st model.Staff
+	// Opening the emailed link also proves the email address. Every other
+	// device is signed out and any lockout is lifted.
 	err = s.c("staff").FindOneAndUpdate(ctx,
 		bson.M{"_id": reset.StaffID, "active": true},
-		bson.M{"$set": bson.M{"passwordHash": hash}},
+		bson.M{
+			"$set":   bson.M{"passwordHash": hash, "passwordChangedAt": now, "emailVerified": true, "failedLogins": 0},
+			"$unset": bson.M{"lockedUntil": ""},
+			"$inc":   bson.M{"sessionVersion": 1},
+		},
 	).Decode(&st)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return LoginResult{}, E(400, "That account is no longer active.")
@@ -280,5 +333,6 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) (Lo
 	); err != nil {
 		return LoginResult{}, err
 	}
+	s.notifyPasswordChanged(ctx, st, true)
 	return s.Login(ctx, st.Email, password)
 }

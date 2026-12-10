@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/nibbl-menu/nibbl/internal/cache"
 )
 
 func TestRateLimiterWindow(t *testing.T) {
@@ -35,15 +37,46 @@ func TestRateLimiterMiddleware(t *testing.T) {
 	h := l.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 
 	req := httptest.NewRequest("POST", "/api/auth/login", nil)
-	req.RemoteAddr = "9.9.9.9"
+	req.RemoteAddr = "9.9.9.9:43210"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 204 {
 		t.Fatalf("first request: got %d", rec.Code)
 	}
+	// A second connection from the same IP with a different source port must still be limited.
+	req2 := httptest.NewRequest("POST", "/api/auth/login", nil)
+	req2.RemoteAddr = "9.9.9.9:54321"
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req2)
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("second request: got %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+func TestRateLimiterSharedAcrossInstances(t *testing.T) {
+	shared := cache.NewMemory("shared-test")
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+
+	// Two independent API servers pointing at the same shared cache.Store.
+	srvA := newSharedRateLimiter(shared, "auth", 2, time.Minute).middleware(okHandler)
+	srvB := newSharedRateLimiter(shared, "auth", 2, time.Minute).middleware(okHandler)
+
+	hit := func(h http.Handler) int {
+		req := httptest.NewRequest("POST", "/api/auth/login", nil)
+		req.RemoteAddr = "203.0.113.10:12345"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := hit(srvA); code != 204 {
+		t.Fatalf("server A hit 1: got %d, want 204", code)
+	}
+	if code := hit(srvB); code != 204 {
+		t.Fatalf("server B hit 2: got %d, want 204", code)
+	}
+	// 3rd request hits server A and must be blocked because server B consumed the 2nd slot.
+	if code := hit(srvA); code != http.StatusTooManyRequests {
+		t.Fatalf("server A hit 3: got %d, want 429", code)
 	}
 }

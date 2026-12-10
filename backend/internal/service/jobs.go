@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -102,17 +103,17 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 	}
 	code := job.Payload["couponCode"]
 	link := s.Cfg.AppBaseURL + "/c/" + code
-	var body string
+	var textOnly string
 	switch job.Type {
 	case "winback.day1":
-		body = fmt.Sprintf("Thanks for visiting %s, %s. Your next-visit coupon is waiting for you: %s", rest.Name, name, link)
+		textOnly = fmt.Sprintf("Thanks for visiting %s, %s. Your next-visit coupon is waiting for you.", rest.Name, name)
 	case "winback.day7":
 		var coupon model.CouponCode
 		err := s.c("coupon_codes").FindOne(ctx, bson.M{"restaurantId": rest.ID, "code": code}).Decode(&coupon)
 		if err == nil && coupon.Status == model.CouponRedeemed {
 			return nil
 		}
-		body = fmt.Sprintf("Hi %s, your coupon from %s is still unused. Come back and enjoy it: %s", name, rest.Name, link)
+		textOnly = fmt.Sprintf("Hi %s, your coupon from %s is still unused. Come back and enjoy it.", name, rest.Name)
 	case "winback.day21":
 		var coupon model.CouponCode
 		err := s.c("coupon_codes").FindOne(ctx, bson.M{
@@ -127,10 +128,15 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 			code = issued.Code
 			link = s.Cfg.AppBaseURL + "/c/" + code
 		}
-		body = fmt.Sprintf("It's been a while, %s. We'd love to see you again at %s. Here's a little something for your next visit: %s", name, rest.Name, link)
+		textOnly = fmt.Sprintf("It's been a while, %s. We'd love to see you again at %s. Here's a little something for your next visit.", name, rest.Name)
 	}
+	unsub := ""
 	if profile.UnsubToken != "" {
-		body += "\n\nUnsubscribe: " + s.Cfg.AppBaseURL + "/unsubscribe/" + profile.UnsubToken
+		unsub = s.Cfg.AppBaseURL + "/unsubscribe/" + profile.UnsubToken
+	}
+	body := textOnly + " " + link
+	if unsub != "" {
+		body += "\n\nUnsubscribe: " + unsub
 	}
 	channel := "sms"
 	to := profile.Phone
@@ -145,12 +151,22 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 	if err != nil {
 		return err
 	}
+	if res.ModifiedCount > 0 {
+		s.invalidateRestaurant(ctx, rest.ID)
+	}
 	if res.ModifiedCount == 0 {
 		_ = s.deliver(ctx, model.Message{
 			RestaurantID: rest.ID, GuestProfileID: profile.ID, Channel: channel, To: to,
 			Body: body, Kind: job.Type, Status: "skipped",
 		})
 		return nil
+	}
+	if channel == "email" {
+		m := s.brand().GuestWinback(
+			messaging.Person{Name: profile.Name, Email: to},
+			rest.Name, job.Type, textOnly, code, link, unsub,
+		)
+		return s.sendGuestEmail(ctx, rest, profile.ID, primitive.NilObjectID, to, m)
 	}
 	return s.deliver(ctx, model.Message{
 		RestaurantID: rest.ID, GuestProfileID: profile.ID, Channel: channel, To: to, Body: body, Kind: job.Type,

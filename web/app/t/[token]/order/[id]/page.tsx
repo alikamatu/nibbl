@@ -11,6 +11,7 @@ import {
   Field,
   Input,
   LinkButton,
+  Sheet,
   Skeleton,
   Stepper,
   Textarea,
@@ -59,6 +60,7 @@ export default function OrderPage() {
   const [stars, setStars] = useState(0);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const [confirmCounterOpen, setConfirmCounterOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; googleReviewUrl?: string } | null>(
     null
   );
@@ -69,6 +71,12 @@ export default function OrderPage() {
   }
   useEffect(() => {
     void load().catch((e) => setErr(e.message));
+    const t = setInterval(() => {
+      void load().catch(() => {
+        /* keep current view on transient poll error */
+      });
+    }, 5000);
+    return () => clearInterval(t);
     // Reload only when the order changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -92,12 +100,14 @@ export default function OrderPage() {
         return;
       }
       await load();
+      setConfirmCounterOpen(false);
     } catch (e) {
       setErr(
         e instanceof Error
           ? e.message
           : "Your payment didn't go through. Try another way to pay, or pay later."
       );
+      setConfirmCounterOpen(false);
     } finally {
       setBusy("");
     }
@@ -187,6 +197,7 @@ export default function OrderPage() {
     );
   const cur = data?.restaurant.currency;
   const o = view.order;
+  const awaiting = o.status === "awaiting_payment";
   const paid = o.paymentStatus === "paid";
   const later = o.paymentStatus === "pay_later";
   const known = !!loadGuest(token)?.token || !!data?.guest;
@@ -197,16 +208,55 @@ export default function OrderPage() {
           <IconCheck size={30} strokeWidth={2.4} />
         </span>
       ) : null}
-      <p className="label text-scan">
-        {paid ? "Paid" : later ? "Pay at the counter" : "Order placed"}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="label text-scan">
+          {paid
+            ? "Payment confirmed"
+            : later
+              ? "Pay at the counter"
+              : awaiting
+                ? "Not confirmed yet"
+                : "Order confirmed"}
+        </p>
+        <Badge
+          tone={
+            o.status === "ready"
+              ? "lime"
+              : o.status === "preparing" || awaiting
+                ? "amber"
+                : o.status === "served"
+                  ? "green"
+                  : "blue"
+          }
+        >
+          {awaiting
+            ? "Awaiting payment"
+            : o.status === "new"
+              ? "Order confirmed"
+              : o.status === "preparing"
+                ? "Preparing"
+                : o.status === "ready"
+                  ? "Ready to serve"
+                  : o.status === "served"
+                    ? "Served"
+                    : o.status}
+        </Badge>
+      </div>
       <h1 className="guest-title mt-2">
         {paid
-          ? `Thanks for dining at ${data?.restaurant.name || "the table"}.`
+          ? `Payment confirmed — your order is with ${data?.restaurant.name || "the kitchen"}.`
           : later
-            ? "Pay at the counter when you're ready."
-            : "Pay now, or pay later at the counter."}
+            ? "Order confirmed — pay at the counter when you're ready."
+            : awaiting
+              ? "Confirm payment to send your order."
+              : "Pay now, or pay at the counter."}
       </h1>
+      {awaiting ? (
+        <Alert tone="warning" className="mt-4">
+          Your order hasn&apos;t been confirmed yet. Confirm payment below to pay now, or choose Pay
+          at the counter to confirm your order right away.
+        </Alert>
+      ) : null}
 
       <section className="u-surface mt-6 p-5">
         <ul className="grid gap-2.5">
@@ -245,19 +295,61 @@ export default function OrderPage() {
       {!paid && !later && (
         <div className="mt-6 grid gap-3">
           <Button size="lg" block loading={busy === "pay"} onClick={() => pay("paystack")}>
-            Pay {money(o.total, cur)} now
+            Continue to payment · {money(o.total, cur)}
           </Button>
           <Button
             size="lg"
             variant="soft"
             block
-            loading={busy === "later"}
-            onClick={() => pay("pay_later")}
+            disabled={!!busy}
+            onClick={() => {
+              setErr("");
+              setConfirmCounterOpen(true);
+            }}
           >
-            Pay later at the counter
+            Pay at the counter
           </Button>
 
-          <section className="u-surface mt-3 p-5">
+          <Sheet
+            open={confirmCounterOpen}
+            onClose={() => {
+              if (!busy) setConfirmCounterOpen(false);
+            }}
+            title="Confirm your order"
+            description="Your order will be confirmed and sent to the kitchen now. You'll pay at the counter."
+            variant="sheet"
+          >
+            <div className="grid gap-4 pb-2">
+              <div className="flex items-center justify-between border-y border-[var(--guest-line,rgba(11,31,51,0.08))] py-3 text-[15px] font-semibold">
+                <span>Pay at the counter</span>
+                <span className="money font-heading text-[18px] font-bold">
+                  {money(o.total, cur)}
+                </span>
+              </div>
+              <div className="grid gap-2">
+                <Button
+                  size="lg"
+                  block
+                  loading={busy === "later"}
+                  loadingText="Confirming order…"
+                  onClick={() => pay("pay_later")}
+                >
+                  Confirm order
+                </Button>
+                <Button
+                  size="lg"
+                  variant="soft"
+                  block
+                  disabled={busy === "later"}
+                  onClick={() => setConfirmCounterOpen(false)}
+                >
+                  Go back
+                </Button>
+              </div>
+            </div>
+          </Sheet>
+
+          <section id="split" className="u-surface mt-3 p-5">
             <h2 className="text-[17px] font-semibold">Split the bill</h2>
             <p className="mt-1 text-[14px] text-slate">
               Each person pays their share on their phone.
@@ -317,19 +409,19 @@ export default function OrderPage() {
       {paid && view.receipt?.couponCode && !known && !claimed && (
         <form
           onSubmit={claim}
-          className="mt-8 overflow-hidden rounded-[28px] bg-midnight p-6 text-white"
+          className="guest-accent-card mt-8 overflow-hidden rounded-[28px] p-6"
           noValidate
         >
-          <div className="grid h-16 w-16 place-items-center rounded-[22px] bg-lime font-heading text-lg font-bold text-midnight">
+          <div className="guest-accent-btn grid h-16 w-16 place-items-center rounded-[22px] font-heading text-lg font-bold">
             −{data?.restaurant.welcomePercent || 15}%
           </div>
           <h2 className="mt-5 font-heading text-[28px] font-bold leading-[1.05] tracking-tight">
             A little something for next time.
           </h2>
-          <p className="mt-2 text-[15px] leading-[23px] text-white/70">
+          <p className="guest-accent-muted mt-2 text-[15px] leading-[23px]">
             Add your phone number or email to claim it. No password needed.
           </p>
-          <div className="mt-5 grid gap-4 [&_.u-label]:text-white [&_.u-hint]:text-white/60 [&_.u-label-opt]:text-white/50">
+          <div className="mt-5 grid gap-4 [&_.u-hint]:text-[var(--brand-accent-muted)] [&_.u-label-opt]:text-[var(--brand-accent-muted)] [&_.u-label]:text-[var(--brand-accent-fg)]">
             <Field label="Phone or email">
               <Input
                 value={phone || email}
@@ -369,7 +461,7 @@ export default function OrderPage() {
               </Field>
             ) : null}
             <Checkbox
-              className="[&_.u-choice-text]:text-white/85 [&_.u-box]:bg-white/10"
+              className="[&_.u-choice-text]:text-[var(--brand-accent-fg)]"
               checked={consent}
               onChange={setConsent}
               label={`Yes, ${data?.restaurant.name || "the restaurant"} can send me offers and updates. Unsubscribe any time.`}
@@ -377,17 +469,16 @@ export default function OrderPage() {
           </div>
           <Button
             type="submit"
-            variant="lime"
             size="lg"
             block
-            className="mt-6"
+            className="guest-accent-btn mt-6"
             loading={busy === "claim"}
           >
             {code ? "Claim my coupon" : "Send my code"}
           </Button>
           <button
             type="button"
-            className="mt-3 h-11 w-full rounded-full text-[14px] text-white/60 transition-colors hover:text-white"
+            className="guest-accent-muted mt-3 h-11 w-full rounded-full text-[14px] transition-opacity hover:opacity-100"
             onClick={() => setClaimed("No problem. Enjoy the rest of your day.")}
           >
             No thanks, maybe next time

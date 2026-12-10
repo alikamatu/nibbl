@@ -16,18 +16,20 @@ export function Alert({
   title,
   children,
   action,
+  role,
   className = "",
 }: {
   tone?: Tone;
   title?: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
+  role?: string;
   className?: string;
 }) {
   if (!children && !title) return null;
   return (
     <div
-      role={tone === "error" ? "alert" : "status"}
+      role={role ?? (tone === "error" ? "alert" : "status")}
       data-tone={tone}
       className={`u-alert ${className}`}
     >

@@ -90,6 +90,41 @@ func TestCleanPhone(t *testing.T) {
 	}
 }
 
+func TestCleanHexColor(t *testing.T) {
+	good := map[string]string{
+		"":         "",
+		"  ":       "",
+		"#2e5bff":  "#2E5BFF",
+		"c84b31":   "#C84B31",
+		" #0B1f33": "#0B1F33",
+	}
+	for in, want := range good {
+		got, err := cleanHexColor(in, "The primary color")
+		if err != nil || got != want {
+			t.Errorf("cleanHexColor(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"#fff", "red", "#GGGGGG", "#1234567"} {
+		if _, err := cleanHexColor(bad, "The primary color"); err == nil {
+			t.Errorf("cleanHexColor(%q) should fail", bad)
+		}
+	}
+}
+
+func TestCleanSurface(t *testing.T) {
+	for in, want := range map[string]string{"": "", "light": "light", "WARM": "warm", " dark ": "dark"} {
+		got, err := cleanSurface(in)
+		if err != nil || got != want {
+			t.Errorf("cleanSurface(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"neon", "sepia", "midnight"} {
+		if _, err := cleanSurface(bad); err == nil {
+			t.Errorf("cleanSurface(%q) should fail", bad)
+		}
+	}
+}
+
 func TestCheckHours(t *testing.T) {
 	h := week("09:00", "22:00")
 	h[6] = model.DayHours{Day: 6, Closed: true, Open: "09:00", Close: "22:00"}
@@ -120,7 +155,7 @@ func TestCheckHours(t *testing.T) {
 func TestOnboardingProfile(t *testing.T) {
 	s := newSvc(t)
 	ctx := context.Background()
-	out, err := s.Signup(ctx, SignupInput{RestaurantName: "Bay Leaf", Name: "Efua", Email: "efua@bayleaf.test", Password: "first-pass"})
+	out, err := s.Signup(ctx, SignupInput{RestaurantName: "Bay Leaf", Name: "Efua", Email: "efua@bayleaf.test", Password: "first-pass", AcceptTerms: true})
 	if err != nil {
 		t.Fatal(err)
 	}

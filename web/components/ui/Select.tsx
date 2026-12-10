@@ -290,11 +290,19 @@ export function Popover({
   align?: "stretch" | "start" | "end";
 }) {
   const { mounted, closing } = usePresence(open, 180);
-  const pop = useRef<HTMLDivElement>(null);
+  const [popEl, setPopEl] = useState<HTMLDivElement | null>(null);
+  const pop = useRef<HTMLDivElement | null>(null);
+  const setPopRef = useCallback((node: HTMLDivElement | null) => {
+    pop.current = node;
+    setPopEl(node);
+  }, []);
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: "hidden" });
 
   useLayoutEffect(() => {
-    if (!mounted) return;
+    if (!mounted || !popEl) {
+      if (!mounted) setPos({ visibility: "hidden" });
+      return;
+    }
     function place() {
       const a = anchor.current?.closest(".u-control, [data-anchor]") || anchor.current;
       const p = pop.current;
@@ -302,7 +310,10 @@ export function Popover({
       const r = a.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const width = align === "stretch" ? Math.max(r.width, minWidth) : Math.max(minWidth, 0);
+      const maxW = Math.max(0, vw - 24);
+      const rawWidth =
+        align === "stretch" ? Math.max(r.width, minWidth) : Math.max(minWidth, p.offsetWidth);
+      const width = Math.min(rawWidth, maxW);
       const h = p.offsetHeight;
       const below = vh - r.bottom - 12;
       const up = below < Math.min(h, 240) && r.top > below;
@@ -310,7 +321,8 @@ export function Popover({
       left = Math.min(Math.max(12, left), vw - width - 12);
       setPos({
         left,
-        width,
+        width: align === "stretch" ? width : undefined,
+        maxWidth: maxW,
         top: up ? undefined : r.bottom + 8,
         bottom: up ? vh - r.top + 8 : undefined,
         ["--origin" as string]: up ? "bottom center" : "top center",
@@ -318,13 +330,16 @@ export function Popover({
       });
     }
     place();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
+    ro?.observe(popEl);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      ro?.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [mounted, anchor, minWidth, align]);
+  }, [mounted, popEl, anchor, minWidth, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -340,7 +355,7 @@ export function Popover({
   if (!mounted) return null;
   return (
     <Portal>
-      <div ref={pop} className="u-pop" style={pos} data-closing={closing || undefined}>
+      <div ref={setPopRef} className="u-pop" style={pos} data-closing={closing || undefined}>
         {children}
       </div>
     </Portal>

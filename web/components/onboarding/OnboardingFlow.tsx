@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { BrandColorPicker } from "@/components/brand/BrandColorPicker";
 import { CoverUpload } from "@/components/brand/CoverUpload";
 import { HoursEditor } from "@/components/brand/HoursEditor";
 import { LogoCropper, type LogoCropperHandle } from "@/components/brand/LogoCropper";
@@ -20,6 +21,13 @@ import {
 import { Alert, Badge, Button, Field, Input, Select, Skeleton, useToast } from "@/components/ui";
 import { IconArrowLeft, IconArrowRight, IconCheck, IconExternal } from "@/components/ui/icons";
 import { staffToken } from "@/lib/api";
+import {
+  DEFAULT_BRAND_ACCENT,
+  DEFAULT_BRAND_PRIMARY,
+  DEFAULT_BRAND_SURFACE,
+  resolveBrandTheme,
+  type BrandSurface,
+} from "@/lib/brandTheme";
 import { money } from "@/lib/format";
 import {
   ONBOARDING_STEPS,
@@ -53,6 +61,9 @@ export function OnboardingFlow() {
   // Form states for steps 1-6
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [brandColor, setBrandColor] = useState(DEFAULT_BRAND_PRIMARY);
+  const [brandAccent, setBrandAccent] = useState(DEFAULT_BRAND_ACCENT);
+  const [brandSurface, setBrandSurface] = useState<BrandSurface>(DEFAULT_BRAND_SURFACE);
   const [phone, setPhone] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [contactEmail, setContactEmail] = useState("");
@@ -104,6 +115,10 @@ export function OnboardingFlow() {
         syncCachedRestaurant(r);
         setName(r.name || "");
         setDescription(r.description || "");
+        const theme = resolveBrandTheme(r);
+        setBrandColor(theme.primary);
+        setBrandAccent(theme.accent);
+        setBrandSurface(theme.surface);
         setPhone(r.phone || "");
         setWhatsapp(r.whatsapp || "");
         setContactEmail(r.contactEmail || "");
@@ -194,7 +209,13 @@ export function OnboardingFlow() {
           }
           const updated = await staffApi<RestaurantProfile>("/api/profile", {
             method: "PATCH",
-            body: JSON.stringify({ name: name.trim(), description: description.trim() }),
+            body: JSON.stringify({
+              name: name.trim(),
+              description: description.trim(),
+              brandColor,
+              brandAccent,
+              brandSurface,
+            }),
           });
           applyRestaurant(updated);
           await advance("done");
@@ -483,6 +504,21 @@ export function OnboardingFlow() {
                       placeholder="Ghanaian grill · Osu"
                     />
                   </Field>
+                </section>
+
+                <section className="u-surface u-surface-pad">
+                  <BrandColorPicker
+                    value={{ brandColor, brandAccent, brandSurface }}
+                    onChange={(next) => {
+                      setBrandColor(next.brandColor);
+                      setBrandAccent(next.brandAccent);
+                      setBrandSurface(next.brandSurface);
+                    }}
+                    restaurantName={name || rest.name}
+                    description={description}
+                    logoUrl={rest.logoUrl}
+                    coverUrl={rest.coverUrl}
+                  />
                 </section>
               </div>
             ) : null}

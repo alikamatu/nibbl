@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/money"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -33,7 +36,7 @@ func effectiveTags(p model.GuestProfile, now time.Time) []string {
 }
 
 func (s *Service) ListCustomers(ctx context.Context, actor Actor, q, tag string) ([]model.GuestProfile, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CustomersView); err != nil {
 		return nil, err
 	}
 	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"restaurantId": actor.RestaurantID})
@@ -75,7 +78,7 @@ func hasTag(tags []string, want string) bool {
 }
 
 func (s *Service) GetCustomer(ctx context.Context, actor Actor, id primitive.ObjectID) (model.GuestProfile, []model.Order, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CustomersView); err != nil {
 		return model.GuestProfile{}, nil, err
 	}
 	var p model.GuestProfile
@@ -99,7 +102,7 @@ type CustomerPatch struct {
 }
 
 func (s *Service) UpdateCustomer(ctx context.Context, actor Actor, id primitive.ObjectID, in CustomerPatch) (model.GuestProfile, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CustomersUpdate); err != nil {
 		return model.GuestProfile{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -147,7 +150,7 @@ type CampaignInput struct {
 }
 
 func (s *Service) SendCampaign(ctx context.Context, actor Actor, in CampaignInput) (model.Campaign, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CampaignsSend); err != nil {
 		return model.Campaign{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -202,16 +205,32 @@ func (s *Service) SendCampaign(ctx context.Context, actor Actor, in CampaignInpu
 		return camp, err
 	}
 	_, _ = s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$inc": bson.M{"messageCredits": -len(targets)}})
+	s.invalidateRestaurant(ctx, rest.ID)
 	for _, p := range targets {
-		to := p.Phone
-		if in.Channel == "email" {
-			to = p.Email
+		unsub := ""
+		if p.UnsubToken != "" {
+			unsub = s.Cfg.AppBaseURL + "/unsubscribe/" + p.UnsubToken
 		}
-		body := personalize(in.Body, p, rest)
-		body += "\n\nUnsubscribe: " + s.Cfg.AppBaseURL + "/unsubscribe/" + p.UnsubToken
+		personalized := personalize(in.Body, p, rest)
+		if in.Channel == "email" {
+			ctaLabel := ""
+			if rest.Website != "" {
+				ctaLabel = "Visit " + rest.Name
+			}
+			m := s.brand().CampaignNewsletter(
+				messaging.Person{Name: p.Name, Email: p.Email},
+				rest.Name, camp.Name, personalized, ctaLabel, rest.Website, unsub,
+			)
+			_ = s.sendGuestEmail(ctx, rest, p.ID, camp.ID, p.Email, m)
+			continue
+		}
+		body := personalized
+		if unsub != "" {
+			body += "\n\nUnsubscribe: " + unsub
+		}
 		_ = s.deliver(ctx, model.Message{
 			RestaurantID: rest.ID, CampaignID: camp.ID, GuestProfileID: p.ID,
-			Channel: in.Channel, To: to, Body: body, Kind: "campaign",
+			Channel: in.Channel, To: p.Phone, Body: body, Kind: "campaign",
 		})
 	}
 	return camp, nil
@@ -228,14 +247,14 @@ func personalize(body string, p model.GuestProfile, rest model.Restaurant) strin
 }
 
 func (s *Service) ListCampaigns(ctx context.Context, actor Actor) ([]model.Campaign, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CampaignsView); err != nil {
 		return nil, err
 	}
 	return listAll[model.Campaign](ctx, s.c("campaigns"), bson.M{"restaurantId": actor.RestaurantID})
 }
 
 func (s *Service) ListMessages(ctx context.Context, actor Actor) ([]model.Message, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CampaignsView); err != nil {
 		return nil, err
 	}
 	return listAll[model.Message](ctx, s.c("messages"), bson.M{"restaurantId": actor.RestaurantID})
@@ -253,14 +272,14 @@ func (s *Service) Unsubscribe(ctx context.Context, token string) error {
 }
 
 func (s *Service) ListFeedback(ctx context.Context, actor Actor) ([]model.Feedback, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.FeedbackView); err != nil {
 		return nil, err
 	}
 	return listAll[model.Feedback](ctx, s.c("feedback"), bson.M{"restaurantId": actor.RestaurantID})
 }
 
 func (s *Service) SeeFeedback(ctx context.Context, actor Actor, id primitive.ObjectID) error {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.FeedbackUpdate); err != nil {
 		return err
 	}
 	res, err := s.c("feedback").UpdateOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}, bson.M{"$set": bson.M{"status": "seen"}})
@@ -274,7 +293,7 @@ func (s *Service) SeeFeedback(ctx context.Context, actor Actor, id primitive.Obj
 }
 
 func (s *Service) SearchReceipts(ctx context.Context, actor Actor, q, table string, from, to time.Time) ([]model.Receipt, error) {
-	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter); err != nil {
+	if err := actor.Need(rbac.ReceiptsView); err != nil {
 		return nil, err
 	}
 	filter := bson.M{"restaurantId": actor.RestaurantID}
@@ -306,7 +325,7 @@ func (s *Service) SearchReceipts(ctx context.Context, actor Actor, q, table stri
 }
 
 func (s *Service) ResendReceipt(ctx context.Context, actor Actor, id primitive.ObjectID, channel string) error {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.ReceiptsSend); err != nil {
 		return err
 	}
 	var rec model.Receipt
@@ -332,9 +351,24 @@ func (s *Service) ResendReceipt(ctx context.Context, actor Actor, id primitive.O
 		return E(400, "This guest has no "+channel+" on file.")
 	}
 	link := s.Cfg.AppBaseURL + "/r/" + rec.Number
-	body := "Thanks for dining at " + rec.RestaurantName + ". Your receipt " + rec.Number + " is here: " + link
+	unsub := ""
 	if profile.UnsubToken != "" {
-		body += "\n\nUnsubscribe: " + s.Cfg.AppBaseURL + "/unsubscribe/" + profile.UnsubToken
+		unsub = s.Cfg.AppBaseURL + "/unsubscribe/" + profile.UnsubToken
+	}
+	if channel == "email" {
+		rest, _ := s.restaurant(ctx, rec.RestaurantID)
+		if rest.Name == "" {
+			rest.Name = rec.RestaurantName
+		}
+		m := s.brand().GuestReceipt(
+			messaging.Person{Name: profile.Name, Email: to},
+			rest.Name, rec.Number, rec.TableLabel, money.Format(rec.Total, rec.Currency), link, unsub,
+		)
+		return s.sendGuestEmail(ctx, rest, profile.ID, primitive.NilObjectID, to, m)
+	}
+	body := "Thanks for dining at " + rec.RestaurantName + ". Your receipt " + rec.Number + " is here: " + link
+	if unsub != "" {
+		body += "\n\nUnsubscribe: " + unsub
 	}
 	return s.deliver(ctx, model.Message{
 		RestaurantID: rec.RestaurantID, GuestProfileID: profile.ID, Channel: channel, To: to, Body: body, Kind: "receipt",

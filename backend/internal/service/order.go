@@ -8,6 +8,7 @@ import (
 
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -73,7 +74,7 @@ func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, gues
 		GuestProfileID: guestID,
 		GuestName:      guestName,
 		Lines:          lines,
-		Status:         model.OrderNew,
+		Status:         model.OrderAwaitingPayment,
 		PaymentStatus:  model.PayUnpaid,
 		Subtotal:       totals.Subtotal,
 		Discount:       totals.Discount,
@@ -118,8 +119,6 @@ func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, gues
 	}
 	cart.Lines = []model.OrderLine{}
 	s.emit(tc.Restaurant.ID, tc.Table.ID, "cart.updated", cart)
-	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
-	_, _ = s.c("tables").UpdateByID(ctx, tc.Table.ID, bson.M{"$set": bson.M{"status": "occupied"}})
 	order.Normalize()
 	return order, nil
 }
@@ -181,15 +180,15 @@ func itoa(n int) string {
 func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primitive.ObjectID, status string) (model.Order, error) {
 	switch status {
 	case model.OrderPreparing, model.OrderReady:
-		if err := actor.Allows(model.RoleKitchen, model.RoleManager, model.RoleOwner); err != nil {
+		if err := actor.Need(rbac.OrdersPrepare); err != nil {
 			return model.Order{}, err
 		}
 	case model.OrderServed:
-		if err := actor.Allows(model.RoleWaiter, model.RoleManager, model.RoleOwner); err != nil {
+		if err := actor.Need(rbac.OrdersServe); err != nil {
 			return model.Order{}, err
 		}
 	case model.OrderCancelled:
-		if err := actor.Manage(); err != nil {
+		if err := actor.Need(rbac.OrdersCancel); err != nil {
 			return model.Order{}, err
 		}
 	default:
@@ -252,7 +251,7 @@ func (s *Service) cancelOrder(ctx context.Context, order model.Order) (model.Ord
 }
 
 func (s *Service) ListOrders(ctx context.Context, actor Actor, branchID primitive.ObjectID) ([]model.Order, error) {
-	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter, model.RoleKitchen); err != nil {
+	if err := actor.Need(rbac.OrdersView); err != nil {
 		return nil, err
 	}
 	filter := bson.M{
@@ -262,10 +261,8 @@ func (s *Service) ListOrders(ctx context.Context, actor Actor, branchID primitiv
 			{"status": model.OrderServed, "updatedAt": bson.M{"$gte": s.now().Add(-18 * time.Hour)}},
 		},
 	}
-	if !branchID.IsZero() {
-		filter["branchId"] = branchID
-	} else if !actor.BranchID.IsZero() && (actor.Role == model.RoleKitchen || actor.Role == model.RoleWaiter) {
-		filter["branchId"] = actor.BranchID
+	if b := actor.Branch(branchID); !b.IsZero() {
+		filter["branchId"] = b
 	}
 	cur, err := s.c("orders").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(200))
 	if err != nil {
@@ -281,7 +278,93 @@ func (s *Service) ListOrders(ctx context.Context, actor Actor, branchID primitiv
 		o.Normalize()
 		out = append(out, o)
 	}
-	return out, cur.Err()
+	if err := cur.Err(); err != nil {
+		return nil, err
+	}
+	s.backfillOrderPhotos(ctx, actor.RestaurantID, out)
+	return out, nil
+}
+
+// backfillOrderPhotos fills PhotoURL on older/seeded order lines that were saved
+// before line-level photos existed, using the cached menu catalog first.
+func (s *Service) backfillOrderPhotos(ctx context.Context, restID primitive.ObjectID, orders []model.Order) {
+	need := map[primitive.ObjectID]bool{}
+	for _, o := range orders {
+		for _, ln := range o.Lines {
+			if ln.PhotoURL == "" && !ln.ItemID.IsZero() {
+				need[ln.ItemID] = true
+			}
+		}
+	}
+	if len(need) == 0 {
+		return
+	}
+	byID := map[primitive.ObjectID]model.Item{}
+	if _, items, err := s.menuCatalog(ctx, restID); err == nil {
+		for _, it := range items {
+			if need[it.ID] {
+				byID[it.ID] = it
+			}
+		}
+	}
+	var missing []primitive.ObjectID
+	for id := range need {
+		if _, ok := byID[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		if cur, err := s.c("items").Find(ctx, bson.M{"_id": bson.M{"$in": missing}, "restaurantId": restID}); err == nil {
+			defer cur.Close(ctx)
+			for cur.Next(ctx) {
+				var it model.Item
+				if cur.Decode(&it) == nil {
+					it.Normalize()
+					byID[it.ID] = it
+				}
+			}
+		}
+	}
+	applyOrderLinePhotos(orders, byID)
+}
+
+func applyOrderLinePhotos(orders []model.Order, byID map[primitive.ObjectID]model.Item) {
+	for oi := range orders {
+		for li := range orders[oi].Lines {
+			ln := &orders[oi].Lines[li]
+			if ln.PhotoURL != "" {
+				continue
+			}
+			it, ok := byID[ln.ItemID]
+			if !ok {
+				continue
+			}
+			// Prefer a selected modifier/flavor photo if present.
+			for _, m := range ln.Modifiers {
+				if u := optionPhotoURL(it, m.GroupID, m.OptionID); u != "" {
+					ln.PhotoURL = u
+					break
+				}
+			}
+			if ln.PhotoURL == "" {
+				ln.PhotoURL = it.PhotoURL
+			}
+		}
+	}
+}
+
+func optionPhotoURL(it model.Item, groupID, optionID string) string {
+	for _, g := range it.Modifiers {
+		if g.ID != groupID {
+			continue
+		}
+		for _, o := range g.Options {
+			if o.ID == optionID {
+				return o.PhotoURL
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Service) GuestOrder(ctx context.Context, token string, orderID primitive.ObjectID) (model.Order, *model.Receipt, error) {

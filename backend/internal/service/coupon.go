@@ -9,6 +9,7 @@ import (
 
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -160,7 +161,7 @@ type CouponInput struct {
 }
 
 func (s *Service) CreateCoupon(ctx context.Context, actor Actor, in CouponInput) (model.Coupon, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsCreate); err != nil {
 		return model.Coupon{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -194,21 +195,21 @@ func (s *Service) CreateCoupon(ctx context.Context, actor Actor, in CouponInput)
 }
 
 func (s *Service) ListCoupons(ctx context.Context, actor Actor) ([]model.Coupon, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsView); err != nil {
 		return nil, err
 	}
 	return listAll[model.Coupon](ctx, s.c("coupons"), bson.M{"restaurantId": actor.RestaurantID})
 }
 
 func (s *Service) ListCouponCodes(ctx context.Context, actor Actor) ([]model.CouponCode, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsView); err != nil {
 		return nil, err
 	}
 	return listAll[model.CouponCode](ctx, s.c("coupon_codes"), bson.M{"restaurantId": actor.RestaurantID})
 }
 
 func (s *Service) UpdateCoupon(ctx context.Context, actor Actor, id primitive.ObjectID, in CouponInput) (model.Coupon, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsUpdate); err != nil {
 		return model.Coupon{}, err
 	}
 	var doc model.Coupon
@@ -232,7 +233,7 @@ func (s *Service) UpdateCoupon(ctx context.Context, actor Actor, id primitive.Ob
 }
 
 func (s *Service) IssueManualCode(ctx context.Context, actor Actor, couponID primitive.ObjectID, guestID primitive.ObjectID) (model.CouponCode, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsIssue); err != nil {
 		return model.CouponCode{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -280,7 +281,7 @@ func (s *Service) IssueManualCode(ctx context.Context, actor Actor, couponID pri
 }
 
 func (s *Service) SpotQuietHours(ctx context.Context, actor Actor) (model.QuietWindow, error) {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsUpdate); err != nil {
 		return model.QuietWindow{}, err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -311,11 +312,14 @@ func (s *Service) SpotQuietHours(ctx context.Context, actor Actor) (model.QuietW
 	}
 	win := DetectQuietHours(times, rest.Timezone)
 	_, err = s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$set": bson.M{"quietHours": []model.QuietWindow{win}}})
+	if err == nil {
+		s.invalidateRestaurant(ctx, rest.ID)
+	}
 	return win, err
 }
 
 func (s *Service) SetQuietHours(ctx context.Context, actor Actor, windows []model.QuietWindow) error {
-	if err := actor.Manage(); err != nil {
+	if err := actor.Need(rbac.CouponsUpdate); err != nil {
 		return err
 	}
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
@@ -329,6 +333,9 @@ func (s *Service) SetQuietHours(ctx context.Context, actor Actor, windows []mode
 		windows = []model.QuietWindow{}
 	}
 	_, err = s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$set": bson.M{"quietHours": windows}})
+	if err == nil {
+		s.invalidateRestaurant(ctx, rest.ID)
+	}
 	return err
 }
 

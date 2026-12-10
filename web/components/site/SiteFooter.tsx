@@ -18,6 +18,9 @@ const columns: Array<{ title: string; links: Array<[string, string]> }> = [
       ["About", "/about"],
       ["How it works", "/#how"],
       ["Questions", "/#faq"],
+      ["Support", "/support"],
+      ["Terms", "/terms"],
+      ["Privacy", "/privacy"],
     ],
   },
   {

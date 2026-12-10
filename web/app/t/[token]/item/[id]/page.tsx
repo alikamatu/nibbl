@@ -248,7 +248,7 @@ export default function ItemPage() {
             </Alert>
           ) : null}
 
-          <div className="sticky bottom-0 z-10 -mx-5 mt-8 px-5 pb-[calc(12px+var(--safe-b))] pt-4 [background:linear-gradient(to_top,#f6f8fb_75%,rgba(246,248,251,0))]">
+          <div className="guest-sticky-cta sticky bottom-0 z-10 -mx-5 mt-8 px-5 pb-[calc(12px+var(--safe-b))] pt-4">
             <div className="flex items-center gap-3">
               <Stepper
                 size="sm"

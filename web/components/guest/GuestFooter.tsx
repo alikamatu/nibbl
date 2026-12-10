@@ -28,11 +28,15 @@ export function GuestFooter() {
   if (!hours.length && !links.length && !hasContact) return null;
 
   return (
-    <footer className="mt-10 grid gap-5 border-t border-[rgba(11,31,51,0.08)] pt-7">
+    <footer
+      className="mt-10 grid gap-5 pt-7"
+      style={{ borderTop: "1px solid var(--guest-line, rgba(11,31,51,0.08))" }}
+    >
       {hours.length > 0 ? (
         <section
           aria-label="Opening hours"
-          className="rounded-[24px] bg-white p-5 shadow-[var(--ui-shadow-1)]"
+          className="rounded-[24px] p-5 shadow-[var(--ui-shadow-1)]"
+          style={{ background: "var(--guest-card, #fff)" }}
         >
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-heading text-[16px] font-bold tracking-tight">Opening hours</h2>
@@ -49,8 +53,16 @@ export function GuestFooter() {
                 <div
                   key={d.day}
                   className={`flex items-center justify-between gap-4 rounded-[10px] px-2.5 py-1 ${
-                    isToday ? "bg-[rgba(46,91,255,0.07)] font-semibold text-midnight" : "text-slate"
+                    isToday ? "font-semibold" : "text-slate"
                   }`}
+                  style={
+                    isToday
+                      ? {
+                          background: "var(--brand-primary-soft, rgba(46,91,255,0.08))",
+                          color: "var(--brand-primary-text, #2e5bff)",
+                        }
+                      : undefined
+                  }
                 >
                   <dt>{DAY_SHORT[d.day]}</dt>
                   <dd className="font-mono text-[13px]">{formatDayRange(d)}</dd>
@@ -71,7 +83,11 @@ export function GuestFooter() {
                 href={l.href}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-4 text-[14px] font-semibold text-midnight shadow-[var(--ui-shadow-1)] transition hover:text-scan"
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[14px] font-semibold shadow-[var(--ui-shadow-1)] transition hover:text-scan"
+                style={{
+                  background: "var(--guest-card, #fff)",
+                  color: "var(--guest-ink, #0b1f33)",
+                }}
               >
                 <span>{l.label}</span>
                 <IconExternal size={14} className="text-slate" />
@@ -83,7 +99,9 @@ export function GuestFooter() {
 
       {hasContact ? (
         <section aria-label="Contact details" className="grid gap-1 text-[14px] text-slate">
-          <p className="font-semibold text-midnight">{r.name}</p>
+          <p className="font-semibold" style={{ color: "var(--guest-ink, #0b1f33)" }}>
+            {r.name}
+          </p>
           {r.address ? <p>{r.address}</p> : null}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {r.phone ? (

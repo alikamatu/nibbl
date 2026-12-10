@@ -5,24 +5,55 @@ import { useState } from "react";
 import { useGuest } from "@/components/guest/GuestFrame";
 import {
   Alert,
+  Badge,
   Button,
   EmptyState,
   Field,
   Input,
   LinkButton,
+  RadioGroup,
+  Sheet,
   Skeleton,
   Stepper,
   useToast,
 } from "@/components/ui";
-import { IconOrders, IconTicket } from "@/components/ui/icons";
+import { IconChevronRight, IconOrders, IconTicket } from "@/components/ui/icons";
 import { api } from "@/lib/api";
-import { money } from "@/lib/format";
+import { money, when } from "@/lib/format";
+
+const orderStatusLabel: Record<string, string> = {
+  awaiting_payment: "Awaiting payment",
+  new: "Order confirmed",
+  preparing: "Preparing",
+  ready: "Ready to serve",
+  served: "Served",
+};
+const orderStatusTone = (s: string) =>
+  s === "ready"
+    ? "lime"
+    : s === "preparing" || s === "awaiting_payment"
+      ? "amber"
+      : s === "served"
+        ? "green"
+        : "blue";
+const payStatusLabel = (s: string) =>
+  s === "paid"
+    ? "Paid"
+    : s === "pay_later"
+      ? "Pay at counter"
+      : s === "partial"
+        ? "Partially paid"
+        : "Unpaid";
+const payStatusTone = (s: string) =>
+  s === "paid" ? "green" : s === "pay_later" || s === "partial" ? "amber" : "neutral";
 
 export default function CartPage() {
   const { data, token, reload, guestToken } = useGuest();
   const router = useRouter();
   const toast = useToast();
   const [code, setCode] = useState("");
+  const [payMode, setPayMode] = useState<"pay_now" | "pay_later">("pay_now");
+  const [confirmCounterOpen, setConfirmCounterOpen] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
 
@@ -35,7 +66,15 @@ export default function CartPage() {
     );
   const cur = data.restaurant.currency;
   const lines = data.cart.lines;
+  const orders = data.orders || [];
   const sub = lines.reduce((n, l) => n + l.lineTotal, 0);
+  const estService =
+    data.restaurant.serviceChargeBps > 0
+      ? Math.floor((sub * data.restaurant.serviceChargeBps + 5000) / 10000)
+      : 0;
+  const estTax =
+    data.restaurant.taxBps > 0 ? Math.floor((sub * data.restaurant.taxBps + 5000) / 10000) : 0;
+  const estTotal = sub + estService + estTax;
 
   async function qty(id: string, name: string, next: number) {
     setBusy(id);
@@ -55,15 +94,39 @@ export default function CartPage() {
       setBusy("");
     }
   }
-  async function place() {
+  async function checkout(mode: "pay_now" | "pay_later" | "split") {
     setErr("");
-    setBusy("place");
+    setBusy(mode);
     try {
       const order = await api<{ id: string }>(`/api/t/${token}/orders`, {
         method: "POST",
         token: guestToken,
         body: JSON.stringify({ couponCode: code.trim() }),
       });
+      if (mode === "split") {
+        await reload();
+        router.push(`/t/${token}/order/${order.id}#split`);
+        return;
+      }
+      const res = await api<{ authorizationUrl?: string }>(
+        `/api/t/${token}/orders/${order.id}/pay`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            method: mode === "pay_later" ? "pay_later" : "paystack",
+            channel: "card",
+          }),
+        }
+      );
+      if (res.authorizationUrl) {
+        const url = new URL(res.authorizationUrl);
+        url.searchParams.set("token", token);
+        url.searchParams.set("order", order.id);
+        window.location.href = url.toString();
+        return;
+      }
+      await reload();
+      setConfirmCounterOpen(false);
       router.push(`/t/${token}/order/${order.id}`);
     } catch (e) {
       setErr(
@@ -71,6 +134,7 @@ export default function CartPage() {
           ? e.message
           : "That didn't go through. Please try again, or tap Call for a waiter."
       );
+      setConfirmCounterOpen(false);
       setBusy("");
     }
   }
@@ -85,7 +149,7 @@ export default function CartPage() {
         Everyone at {data.table.label} adds to one order.
       </p>
 
-      {lines.length === 0 ? (
+      {lines.length === 0 && orders.length === 0 ? (
         <EmptyState
           className="mt-6"
           icon={<IconOrders size={26} />}
@@ -100,106 +164,318 @@ export default function CartPage() {
         </EmptyState>
       ) : (
         <>
-          <ul className="u-surface dash-list mt-6 overflow-hidden">
-            {lines.map((l) => {
-              const thumb =
-                l.photoUrl || data.items.find((it) => it.id === l.itemId)?.photoUrl || "";
-              return (
-                <li key={l.id} className="grid gap-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt=""
-                          width={52}
-                          height={52}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-[52px] w-[52px] shrink-0 rounded-[14px] bg-[#eef2f7] object-cover"
-                        />
-                      ) : null}
-                      <div className="min-w-0">
-                        <p className="font-semibold leading-6">{l.name}</p>
-                        {l.modifiers?.length ? (
-                          <p className="text-[13px] leading-5 text-slate">
-                            {l.modifiers.map((m) => m.name).join(", ")}
-                          </p>
-                        ) : null}
+          {lines.length > 0 ? (
+            <>
+              {orders.length > 0 ? <p className="label mt-6 text-slate">Ready to send</p> : null}
+              <ul className="u-surface dash-list mt-3 overflow-hidden">
+                {lines.map((l) => {
+                  const thumb =
+                    l.photoUrl || data.items.find((it) => it.id === l.itemId)?.photoUrl || "";
+                  return (
+                    <li key={l.id} className="grid gap-3 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt=""
+                              width={52}
+                              height={52}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-[52px] w-[52px] shrink-0 rounded-[14px] bg-[#eef2f7] object-cover"
+                            />
+                          ) : null}
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-6">{l.name}</p>
+                            {l.modifiers?.length ? (
+                              <p className="text-[13px] leading-5 text-slate">
+                                {l.modifiers.map((m) => m.name).join(", ")}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <span className="money shrink-0 text-[15px] font-semibold">
+                          {money(l.lineTotal, cur)}
+                        </span>
                       </div>
-                    </div>
-                    <span className="money shrink-0 text-[15px] font-semibold">
-                      {money(l.lineTotal, cur)}
+                      <Stepper
+                        size="sm"
+                        label={`Quantity of ${l.name}`}
+                        value={l.qty}
+                        min={0}
+                        max={20}
+                        busy={busy === l.id}
+                        onChange={(n) => qty(l.id, l.name, n)}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="mt-6">
+                <Field
+                  label="Coupon code"
+                  optional
+                  aside={
+                    saved && code !== saved.code ? (
+                      <button
+                        type="button"
+                        className="u-btn u-btn-link !text-[14px]"
+                        onClick={() => setCode(saved.code)}
+                      >
+                        Use {saved.code}
+                      </button>
+                    ) : null
+                  }
+                >
+                  <Input
+                    start={<IconTicket size={18} />}
+                    className="font-mono uppercase tracking-wider"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s/g, ""))}
+                    placeholder="AMA-7K4Q"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={20}
+                  />
+                </Field>
+              </div>
+
+              <div className="mt-6 grid gap-1.5">
+                <div className="flex justify-between text-[14px] text-slate">
+                  <span>Subtotal</span>
+                  <span className="money">{money(sub, cur)}</span>
+                </div>
+                {estService > 0 ? (
+                  <div className="flex justify-between text-[14px] text-slate">
+                    <span>Service charge</span>
+                    <span className="money">{money(estService, cur)}</span>
+                  </div>
+                ) : null}
+                {estTax > 0 ? (
+                  <div className="flex justify-between text-[14px] text-slate">
+                    <span>{data.restaurant.taxLabel || "Tax"}</span>
+                    <span className="money">{money(estTax, cur)}</span>
+                  </div>
+                ) : null}
+                <div className="guest-total mt-1">
+                  <span>{code.trim() ? "Estimated total" : "Total"}</span>
+                  <span className="money">{money(estTotal, cur)}</span>
+                </div>
+                {code.trim() ? (
+                  <p className="text-[13px] text-slate">
+                    Coupon discount is applied before payment.
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="mt-6">
+                <RadioGroup
+                  legend="How would you like to pay?"
+                  value={payMode}
+                  onChange={setPayMode}
+                  options={[
+                    {
+                      value: "pay_now",
+                      label: "Pay now",
+                      description:
+                        "Card or Mobile Money. Confirm payment first to send your order to the kitchen.",
+                    },
+                    {
+                      value: "pay_later",
+                      label: "Pay at the counter",
+                      description:
+                        "Confirm your order now and settle at the counter when you're ready.",
+                    },
+                  ]}
+                />
+              </div>
+
+              {err ? (
+                <Alert tone="error" className="mt-4">
+                  {err}
+                </Alert>
+              ) : null}
+
+              <div className="mt-5 grid gap-2">
+                {payMode === "pay_now" ? (
+                  <Button
+                    size="lg"
+                    block
+                    disabled={!!busy && busy !== "pay_now"}
+                    loading={busy === "pay_now"}
+                    loadingText="Opening payment…"
+                    onClick={() => checkout("pay_now")}
+                  >
+                    Continue to payment · {money(estTotal, cur)}
+                  </Button>
+                ) : (
+                  <Button
+                    size="lg"
+                    block
+                    disabled={!!busy}
+                    onClick={() => {
+                      setErr("");
+                      setConfirmCounterOpen(true);
+                    }}
+                  >
+                    Review &amp; confirm order · {money(estTotal, cur)}
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  className="u-btn u-btn-link mt-1 h-10 w-full !text-[14px]"
+                  disabled={!!busy}
+                  onClick={() => checkout("split")}
+                >
+                  {busy === "split" ? "Preparing split bill…" : "Split the bill with your table"}
+                </button>
+              </div>
+
+              <Sheet
+                open={confirmCounterOpen}
+                onClose={() => {
+                  if (!busy) setConfirmCounterOpen(false);
+                }}
+                title="Confirm your order"
+                description={`Your order will be sent straight to the kitchen for ${data.table.label}, and you'll pay at the counter.`}
+                variant="sheet"
+              >
+                <div className="grid gap-4 pb-2">
+                  <ul className="grid gap-2 border-y border-[var(--guest-line,rgba(11,31,51,0.08))] py-3">
+                    {lines.map((l) => (
+                      <li key={l.id} className="flex justify-between gap-3 text-[14px]">
+                        <span className="min-w-0 truncate">
+                          <span className="mr-1.5 font-mono text-[12px] text-slate">{l.qty}×</span>
+                          {l.name}
+                        </span>
+                        <span className="money shrink-0">{money(l.lineTotal, cur)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="flex items-center justify-between text-[15px] font-semibold">
+                    <span>Pay at the counter</span>
+                    <span className="money font-heading text-[18px] font-bold">
+                      {money(estTotal, cur)}
                     </span>
                   </div>
-                  <Stepper
-                    size="sm"
-                    label={`Quantity of ${l.name}`}
-                    value={l.qty}
-                    min={0}
-                    max={20}
-                    busy={busy === l.id}
-                    onChange={(n) => qty(l.id, l.name, n)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="mt-6">
-            <Field
-              label="Coupon code"
-              optional
-              aside={
-                saved && code !== saved.code ? (
-                  <button
-                    type="button"
-                    className="u-btn u-btn-link !text-[14px]"
-                    onClick={() => setCode(saved.code)}
-                  >
-                    Use {saved.code}
-                  </button>
-                ) : null
-              }
-            >
-              <Input
-                start={<IconTicket size={18} />}
-                className="font-mono uppercase tracking-wider"
-                value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s/g, ""))}
-                placeholder="AMA-7K4Q"
-                autoCapitalize="characters"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={20}
-              />
-            </Field>
-          </div>
-
-          <div className="mt-6 grid gap-1">
-            <div className="guest-total">
-              <span>Subtotal</span>
-              <span className="money">{money(sub, cur)}</span>
-            </div>
-            <p className="text-[13px] text-slate">Service and tax are added when you place it.</p>
-          </div>
-
-          {err ? (
-            <Alert tone="error" className="mt-4">
-              {err}
-            </Alert>
+                  <div className="grid gap-2 pt-1">
+                    <Button
+                      size="lg"
+                      block
+                      loading={busy === "pay_later"}
+                      loadingText="Confirming order…"
+                      onClick={() => checkout("pay_later")}
+                    >
+                      Confirm order
+                    </Button>
+                    <Button
+                      size="lg"
+                      variant="soft"
+                      block
+                      disabled={busy === "pay_later"}
+                      onClick={() => setConfirmCounterOpen(false)}
+                    >
+                      Go back
+                    </Button>
+                  </div>
+                </div>
+              </Sheet>
+            </>
           ) : null}
 
-          <Button
-            size="lg"
-            block
-            className="mt-5"
-            loading={busy === "place"}
-            loadingText="Sending to the kitchen…"
-            onClick={place}
-          >
-            Place order
-          </Button>
+          {orders.length > 0 ? (
+            <section className={lines.length > 0 ? "mt-10 grid gap-3" : "mt-6 grid gap-3"}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="label text-slate">
+                  {orders.length === 1
+                    ? "Placed at this table"
+                    : `${orders.length} orders at this table`}
+                </p>
+                {lines.length === 0 ? (
+                  <LinkButton href={`/t/${token}`} size="sm" variant="soft">
+                    Add more
+                  </LinkButton>
+                ) : null}
+              </div>
+
+              {orders.map((o) => (
+                <article key={o.id} className="u-surface grid gap-3.5 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone={orderStatusTone(o.status)}>
+                          {orderStatusLabel[o.status] || o.status}
+                        </Badge>
+                        <Badge tone={payStatusTone(o.paymentStatus)} dot>
+                          {payStatusLabel(o.paymentStatus)}
+                        </Badge>
+                      </div>
+                      <p className="mt-1.5 font-mono text-[12px] text-slate">
+                        {[o.number, when(o.createdAt)].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    <span className="money shrink-0 font-heading text-[18px] font-bold">
+                      {money(o.total, cur)}
+                    </span>
+                  </div>
+
+                  <ul className="grid gap-2 border-t border-[var(--guest-line,rgba(11,31,51,0.06))] pt-3">
+                    {o.lines.map((l) => {
+                      const thumb =
+                        l.photoUrl || data.items.find((it) => it.id === l.itemId)?.photoUrl || "";
+                      return (
+                        <li key={l.id} className="flex items-center gap-2.5">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt=""
+                              width={40}
+                              height={40}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-10 w-10 shrink-0 rounded-[11px] bg-[#eef2f7] object-cover"
+                            />
+                          ) : null}
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[14px] font-semibold">
+                              <span className="mr-1.5 font-mono text-[12px] text-slate">
+                                {l.qty}×
+                              </span>
+                              {l.name}
+                            </p>
+                            {l.modifiers?.length ? (
+                              <p className="truncate text-[12px] text-slate">
+                                {l.modifiers.map((m) => m.name).join(", ")}
+                              </p>
+                            ) : null}
+                          </div>
+                          <span className="money shrink-0 text-[13px] text-slate">
+                            {money(l.lineTotal, cur)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+
+                  <LinkButton
+                    href={`/t/${token}/order/${o.id}`}
+                    variant={o.paymentStatus === "paid" ? "soft" : "primary"}
+                    block
+                    trailing={<IconChevronRight size={16} />}
+                  >
+                    {o.status === "awaiting_payment"
+                      ? "Complete payment to send"
+                      : o.paymentStatus === "paid"
+                        ? "View receipt & details"
+                        : "Track & pay order"}
+                  </LinkButton>
+                </article>
+              ))}
+            </section>
+          ) : null}
         </>
       )}
     </div>

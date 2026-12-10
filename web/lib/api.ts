@@ -2,6 +2,20 @@ import { API } from "./format";
 
 export type ID = string;
 
+/** An API refusal. `code` is stable ("forbidden", "email_unverified");
+ *  `permission` names what was missing on a 403. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly permission?: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export async function api<T>(
   path: string,
   opts: RequestInit & { token?: string } = {}
@@ -28,13 +42,20 @@ export async function api<T>(
     }
   }
   if (!res.ok) {
+    staffSessionGuard(res.status, data, opts.token);
+    const body = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
     const msg =
-      data && typeof data === "object" && "error" in data && typeof data.error === "string"
-        ? data.error
+      typeof body.error === "string"
+        ? body.error
         : res.status === 404
           ? "We couldn't find that."
           : "That didn't go through. Please try again.";
-    throw new Error(msg);
+    throw new ApiError(
+      msg,
+      res.status,
+      typeof body.code === "string" ? body.code : undefined,
+      typeof body.permission === "string" ? body.permission : undefined
+    );
   }
   return data as T;
 }
@@ -60,5 +81,31 @@ export function loadGuest(table: string): { token: string; name: string } | null
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+}
+
+/**
+ * A staff request that comes back signed out or unconfirmed leaves the page:
+ * 401 → sign in again (after a password change or "sign out everywhere"),
+ * 403 email_unverified → confirm the email first.
+ */
+function staffSessionGuard(status: number, data: unknown, token?: string) {
+  if (typeof window === "undefined" || !token || token !== staffToken()) return;
+  const here = window.location.pathname + window.location.search;
+  if (status === 401) {
+    localStorage.removeItem("nibbl.staff.token");
+    localStorage.removeItem("nibbl.staff.profile");
+    if (!here.startsWith("/login")) {
+      window.location.assign(`/login?reason=signed-out&next=${encodeURIComponent(here)}`);
+    }
+  } else if (
+    status === 403 &&
+    data &&
+    typeof data === "object" &&
+    "code" in data &&
+    data.code === "email_unverified" &&
+    !here.startsWith("/verify-email")
+  ) {
+    window.location.assign("/verify-email");
   }
 }

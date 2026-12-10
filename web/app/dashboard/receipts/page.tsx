@@ -3,9 +3,19 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PageHeader, downloadFile, errText, staffApi, useCurrency } from "@/components/dash/Shell";
-import { Badge, Button, EmptyState, Input, SkeletonRows, useToast } from "@/components/ui";
+import {
+  Badge,
+  Button,
+  DateRangePicker,
+  EmptyState,
+  Input,
+  SkeletonRows,
+  formatCompactRange,
+  useToast,
+} from "@/components/ui";
 import { IconDownload, IconReceipt, IconSearch, IconSend } from "@/components/ui/icons";
 import { API, money, when } from "@/lib/format";
+import { useAccess } from "@/lib/rbac";
 
 type Rec = {
   id: string;
@@ -17,17 +27,47 @@ type Rec = {
   paymentMethod: string;
 };
 
+function defaultReceiptRange() {
+  const to = new Date();
+  to.setHours(0, 0, 0, 0);
+  const from = new Date(to);
+  from.setDate(from.getDate() - 29);
+  return { from, to };
+}
+
 export default function ReceiptsPage() {
   const toast = useToast();
+  const { can } = useAccess();
   const currency = useCurrency();
+  const [range, setRange] = useState(defaultReceiptRange);
   const [rows, setRows] = useState<Rec[] | null>(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
 
+  const fromIso = new Date(
+    range.from.getFullYear(),
+    range.from.getMonth(),
+    range.from.getDate(),
+    0,
+    0,
+    0
+  ).toISOString();
+  const toIso = new Date(
+    range.to.getFullYear(),
+    range.to.getMonth(),
+    range.to.getDate(),
+    23,
+    59,
+    59,
+    999
+  ).toISOString();
+
   useEffect(() => {
     const t = setTimeout(
       () => {
-        staffApi<Rec[]>(`/api/receipts${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`)
+        const params = new URLSearchParams({ from: fromIso, to: toIso });
+        if (q.trim()) params.set("q", q.trim());
+        staffApi<Rec[]>(`/api/receipts?${params.toString()}`)
           .then(setRows)
           .catch((e) => {
             setRows([]);
@@ -38,7 +78,7 @@ export default function ReceiptsPage() {
     );
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q]);
+  }, [q, fromIso, toIso]);
 
   async function resend(r: Rec) {
     setBusy(r.id);
@@ -57,11 +97,9 @@ export default function ReceiptsPage() {
 
   async function exportAs(format: "csv" | "pdf") {
     setBusy(format);
-    const from = new Date(Date.now() - 30 * 86400000).toISOString();
-    const to = new Date().toISOString();
     try {
       await downloadFile(
-        `${API}/api/statements?format=${format}&from=${from}&to=${to}`,
+        `${API}/api/statements?format=${format}&from=${fromIso}&to=${toIso}`,
         `statement.${format}`
       );
     } catch (e) {
@@ -75,25 +113,30 @@ export default function ReceiptsPage() {
     <>
       <PageHeader
         title="Receipts"
-        description="Every paid order gets a numbered receipt. Statements cover the last 30 days."
+        description={`Every paid order gets a numbered receipt. Showing ${formatCompactRange(range.from, range.to)}.`}
         actions={
           <>
-            <Button
-              variant="white"
-              leading={<IconDownload size={18} />}
-              loading={busy === "csv"}
-              onClick={() => exportAs("csv")}
-            >
-              CSV
-            </Button>
-            <Button
-              variant="white"
-              leading={<IconDownload size={18} />}
-              loading={busy === "pdf"}
-              onClick={() => exportAs("pdf")}
-            >
-              PDF
-            </Button>
+            <DateRangePicker value={range} onChange={setRange} maxDate={new Date()} />
+            {can("receipts.statements") ? (
+              <>
+                <Button
+                  variant="white"
+                  leading={<IconDownload size={18} />}
+                  loading={busy === "csv"}
+                  onClick={() => exportAs("csv")}
+                >
+                  CSV
+                </Button>
+                <Button
+                  variant="white"
+                  leading={<IconDownload size={18} />}
+                  loading={busy === "pdf"}
+                  onClick={() => exportAs("pdf")}
+                >
+                  PDF
+                </Button>
+              </>
+            ) : null}
           </>
         }
       />
@@ -143,17 +186,19 @@ export default function ReceiptsPage() {
                   </Badge>
                 ) : null}
               </div>
-              <Button
-                size="sm"
-                variant="soft"
-                icon
-                aria-label={`Resend receipt ${r.number}`}
-                title="Resend by SMS"
-                loading={busy === r.id}
-                onClick={() => resend(r)}
-              >
-                <IconSend size={17} />
-              </Button>
+              {can("receipts.send") ? (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  icon
+                  aria-label={`Resend receipt ${r.number}`}
+                  title="Resend by SMS"
+                  loading={busy === r.id}
+                  onClick={() => resend(r)}
+                >
+                  <IconSend size={17} />
+                </Button>
+              ) : null}
             </li>
           ))}
         </ul>

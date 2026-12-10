@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
 import {
+  Alert,
   Badge,
   Button,
   EmptyState,
@@ -16,6 +17,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { IconMegaphone, IconSend } from "@/components/ui/icons";
+import { useAccess } from "@/lib/rbac";
 
 type Channel = "sms" | "whatsapp" | "email";
 type Audience = "all" | "new" | "regular" | "lapsed";
@@ -40,6 +42,7 @@ const MAX = 480;
 
 export default function CampaignsPage() {
   const toast = useToast();
+  const { can } = useAccess();
   const confirm = useConfirm();
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [form, setForm] = useState({
@@ -98,7 +101,17 @@ export default function CampaignsPage() {
         description="SMS, WhatsApp or email. One message, one ask, and an easy way to opt out."
       />
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)] xl:items-start">
-        <form onSubmit={send} className="u-surface u-surface-pad grid gap-6" noValidate>
+        {!can("campaigns.send") ? (
+          <Alert tone="info">
+            You can see past campaigns, but your role can&apos;t send new ones. Ask the owner if you
+            need to.
+          </Alert>
+        ) : null}
+        <form
+          onSubmit={send}
+          className={`u-surface u-surface-pad grid gap-6 ${can("campaigns.send") ? "" : "hidden"}`}
+          noValidate
+        >
           <Field label="Campaign name" error={errs.name} hint="Only your team sees this.">
             <Input
               value={form.name}

@@ -20,6 +20,7 @@ import {
 } from "@/components/ui";
 import { IconImage, IconMenuBook, IconPlus } from "@/components/ui/icons";
 import { money } from "@/lib/format";
+import { useAccess } from "@/lib/rbac";
 import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
 
 export default function MenuManager() {
@@ -34,6 +35,10 @@ export default function MenuManager() {
   const [form, setForm] = useState({ name: "", price: "", categoryId: "" });
   const [formErr, setFormErr] = useState<{ name?: string; price?: string }>({});
   const [busy, setBusy] = useState("");
+  const { can, canAny } = useAccess();
+  const canAdd = can("menu.create");
+  const canEdit = can("menu.update");
+  const canSwitch = canAny("menu.availability", "menu.update");
 
   async function load() {
     const [c, i] = await Promise.all([
@@ -54,9 +59,10 @@ export default function MenuManager() {
   async function toggle(item: MenuItem) {
     setBusy(item.id);
     try {
-      await staffApi(`/api/items/${item.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ ...item, soldOut: !item.soldOut, active: true }),
+      // Its own endpoint, so kitchen staff can switch dishes off without menu editing rights.
+      await staffApi(`/api/items/${item.id}/availability`, {
+        method: "PUT",
+        body: JSON.stringify({ soldOut: !item.soldOut }),
       });
       await load();
       toast.success(
@@ -149,9 +155,11 @@ export default function MenuManager() {
             : "Prices, photo galleries, flavors, and availability. Changes show on every table at once."
         }
         actions={
-          <Button leading={<IconPlus size={18} />} onClick={openAdd} disabled={!cats.length}>
-            Add item
-          </Button>
+          canAdd ? (
+            <Button leading={<IconPlus size={18} />} onClick={openAdd} disabled={!cats.length}>
+              Add item
+            </Button>
+          ) : undefined
         }
       />
       {err ? (
@@ -177,7 +185,7 @@ export default function MenuManager() {
           icon={<IconMenuBook size={26} />}
           title="Nothing in this category yet"
           action={
-            cats.length ? (
+            cats.length && canAdd ? (
               <Button variant="soft" onClick={openAdd}>
                 Add an item
               </Button>
@@ -195,8 +203,9 @@ export default function MenuManager() {
               <li key={item.id} className="dash-row flex-wrap sm:flex-nowrap">
                 <button
                   type="button"
-                  onClick={() => setEditing(item)}
-                  className="flex min-w-0 flex-1 items-center gap-4 text-left"
+                  onClick={() => canEdit && setEditing(item)}
+                  disabled={!canEdit}
+                  className="flex min-w-0 flex-1 items-center gap-4 text-left disabled:cursor-default"
                 >
                   <div className="relative grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl bg-[rgba(11,31,51,0.05)] text-slate">
                     {item.photoUrl ? (
@@ -234,39 +243,43 @@ export default function MenuManager() {
                   </div>
                 </button>
                 <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
-                  <div className="flex items-center gap-2">
-                    <FilePick
-                      multiple
-                      accept={ACCEPTED_IMAGE_ATTR}
-                      label={`Photos for ${item.name}`}
-                      leading={
-                        busy === item.id + "photo" ? (
-                          <span className="u-spinner" aria-hidden="true" />
-                        ) : (
-                          <IconImage size={16} />
-                        )
-                      }
-                      disabled={busy === item.id + "photo"}
-                      onPickMany={(files) => quickPhotos(item, files)}
-                    >
-                      {photoCount ? "Add photos" : "Photos"}
-                    </FilePick>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="white"
-                      onClick={() => setEditing(item)}
-                    >
-                      Edit &amp; flavors
-                    </Button>
-                  </div>
-                  <Switch
-                    label={<span className="text-sm font-medium">Available</span>}
-                    checked={!item.soldOut}
-                    disabled={busy === item.id}
-                    onChange={() => toggle(item)}
-                    className="shrink-0 gap-3"
-                  />
+                  {canEdit ? (
+                    <div className="flex items-center gap-2">
+                      <FilePick
+                        multiple
+                        accept={ACCEPTED_IMAGE_ATTR}
+                        label={`Photos for ${item.name}`}
+                        leading={
+                          busy === item.id + "photo" ? (
+                            <span className="u-spinner" aria-hidden="true" />
+                          ) : (
+                            <IconImage size={16} />
+                          )
+                        }
+                        disabled={busy === item.id + "photo"}
+                        onPickMany={(files) => quickPhotos(item, files)}
+                      >
+                        {photoCount ? "Add photos" : "Photos"}
+                      </FilePick>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="white"
+                        onClick={() => setEditing(item)}
+                      >
+                        Edit &amp; flavors
+                      </Button>
+                    </div>
+                  ) : null}
+                  {canSwitch ? (
+                    <Switch
+                      label={<span className="text-sm font-medium">Available</span>}
+                      checked={!item.soldOut}
+                      disabled={busy === item.id}
+                      onChange={() => toggle(item)}
+                      className="shrink-0 gap-3"
+                    />
+                  ) : null}
                 </div>
               </li>
             );

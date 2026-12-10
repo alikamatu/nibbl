@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/pdf"
 	"go.mongodb.org/mongo-driver/bson"
@@ -13,8 +14,10 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-func listAll[T any](ctx context.Context, coll *mongo.Collection, filter bson.M) ([]T, error) {
-	cur, err := coll.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(500))
+// listAll returns up to 500 documents, newest first unless opts say otherwise.
+func listAll[T any](ctx context.Context, coll *mongo.Collection, filter bson.M, opts ...*options.FindOptions) ([]T, error) {
+	all := append([]*options.FindOptions{options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(500)}, opts...)
+	cur, err := coll.Find(ctx, filter, all...)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +63,23 @@ func (s *Service) deliver(ctx context.Context, msg model.Message) error {
 	}
 	if msg.CreatedAt.IsZero() {
 		msg.CreatedAt = s.now()
+	}
+	if msg.Status == "skipped" {
+		_, err := s.c("messages").InsertOne(ctx, msg)
+		return err
+	}
+	// Safety net: any email routed through deliver still renders as a branded HTML email.
+	if msg.Channel == "email" {
+		rest, _ := s.restaurant(ctx, msg.RestaurantID)
+		name := rest.Name
+		if name == "" {
+			name = "Nibbl"
+		}
+		m := s.brand().CampaignNewsletter(messaging.Person{Email: msg.To}, name, name, msg.Body, "", "", "")
+		if msg.Kind != "" {
+			m.Kind = msg.Kind
+		}
+		return s.sendGuestEmail(ctx, rest, msg.GuestProfileID, msg.CampaignID, msg.To, m)
 	}
 	if s.Sender == nil {
 		msg.Status = "logged"

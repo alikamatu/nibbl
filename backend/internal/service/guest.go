@@ -9,6 +9,7 @@ import (
 
 	"github.com/nibbl-menu/nibbl/internal/auth"
 	"github.com/nibbl-menu/nibbl/internal/model"
+	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -161,10 +162,14 @@ func (s *Service) RequestOTP(ctx context.Context, token, phone, email string) (O
 	if _, err := s.c("otp_codes").InsertOne(ctx, doc); err != nil {
 		return OTPResult{}, err
 	}
-	body := "Your Nibbl code is " + code + ". It expires in 10 minutes."
-	_ = s.deliver(ctx, model.Message{
-		RestaurantID: tc.Restaurant.ID, Channel: channel, To: dest, Body: body, Kind: "otp",
-	})
+	if channel == "email" {
+		_ = s.sendGuestEmail(ctx, tc.Restaurant, primitive.NilObjectID, primitive.NilObjectID, dest, s.brand().GuestOTP(tc.Restaurant.Name, code))
+	} else {
+		body := "Your " + tc.Restaurant.Name + " code is " + code + ". It expires in 10 minutes."
+		_ = s.deliver(ctx, model.Message{
+			RestaurantID: tc.Restaurant.ID, Channel: channel, To: dest, Body: body, Kind: "otp",
+		})
+	}
 	out := OTPResult{Sent: true}
 	if s.Cfg.DevReturnOTP {
 		out.DevCode = code
@@ -359,12 +364,12 @@ type CallQueue struct {
 }
 
 func (s *Service) ListCalls(ctx context.Context, actor Actor) (CallQueue, error) {
-	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter); err != nil {
+	if err := actor.Need(rbac.CallsView); err != nil {
 		return CallQueue{}, err
 	}
 	filter := bson.M{"restaurantId": actor.RestaurantID}
-	if !actor.BranchID.IsZero() && actor.Role == model.RoleWaiter {
-		filter["branchId"] = actor.BranchID
+	if b := actor.Branch(primitive.NilObjectID); !b.IsZero() {
+		filter["branchId"] = b
 	}
 	cur, err := s.c("waiter_calls").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(100))
 	if err != nil {
@@ -408,11 +413,11 @@ func (s *Service) DoneCall(ctx context.Context, actor Actor, id primitive.Object
 }
 
 func (s *Service) moveCall(ctx context.Context, actor Actor, id primitive.ObjectID, status string) (model.WaiterCall, error) {
-	if err := actor.Allows(model.RoleOwner, model.RoleManager, model.RoleWaiter); err != nil {
+	if err := actor.Need(rbac.CallsUpdate); err != nil {
 		return model.WaiterCall{}, err
 	}
 	var call model.WaiterCall
-	err := s.c("waiter_calls").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&call)
+	err := s.c("waiter_calls").FindOne(ctx, actor.scoped(bson.M{"_id": id})).Decode(&call)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return call, E(404, "We couldn't find that request.")
 	}

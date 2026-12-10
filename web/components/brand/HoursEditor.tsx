@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Switch } from "@/components/ui";
+import { Button, Switch, TimePicker } from "@/components/ui";
 import { DAY_NAMES, DAY_SHORT, type DayHours } from "@/lib/profile";
 
 export function HoursEditor({
@@ -60,7 +60,7 @@ export function HoursEditor({
         {value.map((d, idx) => (
           <div
             key={d.day}
-            className={`grid gap-2.5 px-4 py-3 sm:grid-cols-[120px_auto_1fr] sm:items-center ${
+            className={`grid gap-2.5 px-4 py-3 sm:grid-cols-[100px_auto_1fr] sm:items-center ${
               idx > 0 ? "border-t border-[rgba(11,31,51,0.06)]" : ""
             }`}
           >
@@ -85,20 +85,22 @@ export function HoursEditor({
               <p className="text-[14px] text-slate sm:text-right">Closed all day</p>
             ) : (
               <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:justify-end">
-                <input
-                  type="time"
-                  aria-label={`${DAY_NAMES[d.day]} opening time`}
+                <TimePicker
+                  size="sm"
+                  soft
                   value={d.open || "09:00"}
-                  onChange={(e) => setDay(d.day, { open: e.target.value })}
-                  className="h-10 w-full rounded-[12px] bg-[rgba(11,31,51,0.045)] px-3 font-mono text-[15px] text-midnight outline-none focus:bg-white focus:shadow-[var(--ui-ring)]"
+                  onChange={(open) => setDay(d.day, { open })}
+                  sheetTitle={`${DAY_NAMES[d.day]} opens`}
+                  aria-label={`${DAY_NAMES[d.day]} opening time`}
                 />
                 <span className="text-sm text-slate">to</span>
-                <input
-                  type="time"
-                  aria-label={`${DAY_NAMES[d.day]} closing time`}
+                <TimePicker
+                  size="sm"
+                  soft
                   value={d.close || "22:00"}
-                  onChange={(e) => setDay(d.day, { close: e.target.value })}
-                  className="h-10 w-full rounded-[12px] bg-[rgba(11,31,51,0.045)] px-3 font-mono text-[15px] text-midnight outline-none focus:bg-white focus:shadow-[var(--ui-ring)]"
+                  onChange={(close) => setDay(d.day, { close })}
+                  sheetTitle={`${DAY_NAMES[d.day]} closes`}
+                  aria-label={`${DAY_NAMES[d.day]} closing time`}
                 />
               </div>
             )}

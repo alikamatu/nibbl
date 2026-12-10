@@ -126,10 +126,15 @@ export function useFocusTrap(
   }, [active, ref]);
 }
 
+const noopSub = () => () => {};
+
 export function Portal({ children }: { children: ReactNode }) {
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  useEffect(() => setHost(document.body), []);
-  return host ? createPortal(children, host) : null;
+  const isClient = useSyncExternalStore(
+    noopSub,
+    () => true,
+    () => false
+  );
+  return isClient ? createPortal(children, document.body) : null;
 }
 
 /** Drag the grip down to dismiss, like a native sheet. */
