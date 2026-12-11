@@ -13,6 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func effectiveTags(p model.GuestProfile, now time.Time) []string {
@@ -39,7 +40,8 @@ func (s *Service) ListCustomers(ctx context.Context, actor Actor, q, tag string)
 	if err := actor.Need(rbac.CustomersView); err != nil {
 		return nil, err
 	}
-	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"restaurantId": actor.RestaurantID})
+	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"restaurantId": actor.RestaurantID},
+		options.Find().SetSort(bson.D{{Key: "lastVisit", Value: -1}, {Key: "createdAt", Value: -1}}))
 	if err != nil {
 		return nil, err
 	}
@@ -191,8 +193,8 @@ func (s *Service) SendCampaign(ctx context.Context, actor Actor, in CampaignInpu
 	if len(targets) == 0 {
 		return model.Campaign{}, E(400, "No customers with consent match that audience.")
 	}
-	if rest.MessageCredits < len(targets) {
-		return model.Campaign{}, E(409, "Not enough message credits for this send.")
+	if _, err := s.consumeMessageAllowance(ctx, &rest, len(targets), true); err != nil {
+		return model.Campaign{}, err
 	}
 	camp := model.Campaign{
 		ID: primitive.NewObjectID(), RestaurantID: rest.ID, Name: in.Name, Channel: in.Channel,
@@ -204,8 +206,6 @@ func (s *Service) SendCampaign(ctx context.Context, actor Actor, in CampaignInpu
 	if _, err := s.c("campaigns").InsertOne(ctx, camp); err != nil {
 		return camp, err
 	}
-	_, _ = s.c("restaurants").UpdateByID(ctx, rest.ID, bson.M{"$inc": bson.M{"messageCredits": -len(targets)}})
-	s.invalidateRestaurant(ctx, rest.ID)
 	for _, p := range targets {
 		unsub := ""
 		if p.UnsubToken != "" {
@@ -228,10 +228,18 @@ func (s *Service) SendCampaign(ctx context.Context, actor Actor, in CampaignInpu
 		if unsub != "" {
 			body += "\n\nUnsubscribe: " + unsub
 		}
-		_ = s.deliver(ctx, model.Message{
+		var tpl *messaging.Template
+		if in.Channel == "whatsapp" {
+			tpl = &messaging.Template{
+				Name:       s.Cfg.WhatsAppTplCampaign,
+				Language:   s.Cfg.WhatsAppTemplateLang,
+				Parameters: []string{rest.Name, personalized},
+			}
+		}
+		_ = s.deliverRich(ctx, model.Message{
 			RestaurantID: rest.ID, CampaignID: camp.ID, GuestProfileID: p.ID,
 			Channel: in.Channel, To: p.Phone, Body: body, Kind: "campaign",
-		})
+		}, tpl)
 	}
 	return camp, nil
 }
@@ -370,7 +378,18 @@ func (s *Service) ResendReceipt(ctx context.Context, actor Actor, id primitive.O
 	if unsub != "" {
 		body += "\n\nUnsubscribe: " + unsub
 	}
-	return s.deliver(ctx, model.Message{
+	if rest, rerr := s.restaurant(ctx, rec.RestaurantID); rerr == nil {
+		_, _ = s.consumeMessageAllowance(ctx, &rest, 1, false)
+	}
+	var tpl *messaging.Template
+	if channel == "whatsapp" {
+		tpl = &messaging.Template{
+			Name:       s.Cfg.WhatsAppTplReceipt,
+			Language:   s.Cfg.WhatsAppTemplateLang,
+			Parameters: []string{rec.RestaurantName, rec.Number, link},
+		}
+	}
+	return s.deliverRich(ctx, model.Message{
 		RestaurantID: rec.RestaurantID, GuestProfileID: profile.ID, Channel: channel, To: to, Body: body, Kind: "receipt",
-	})
+	}, tpl)
 }

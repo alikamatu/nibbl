@@ -63,9 +63,10 @@ func main() {
 	} else {
 		log.Printf("realtime: in-process events")
 	}
+	sender := buildSender(cfg)
 	svc := &service.Service{
 		DB: database, Cache: cacheStore, Store: store, Hub: hub, Pay: pay.New(cfg),
-		Sender: messaging.LogProvider{}, Mailer: mailer(cfg), Cfg: cfg,
+		Sender: sender, Mailer: mailer(cfg), Cfg: cfg,
 	}
 	go svc.RunJobs(ctx)
 	srv := &http.Server{
@@ -79,7 +80,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(sh)
 	}()
-	log.Printf("nibbl api on %s (paystack %s)", cfg.Addr, cfg.PaystackMode)
+	log.Printf("nibbl api on %s (paystack %s)", cfg.Addr, svc.Pay.EffectiveMode())
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
@@ -93,4 +94,42 @@ func mailer(cfg config.Config) messaging.Mailer {
 	}
 	log.Printf("email: resend (from %s)", cfg.EmailFrom)
 	return messaging.NewResend(cfg.ResendAPIKey, cfg.EmailFrom, cfg.ResendAudienceID)
+}
+
+// buildSender wires Arkesel SMS and Meta WhatsApp Cloud API when configured,
+// with automatic WhatsApp -> SMS fallback. Unconfigured channels log locally.
+func buildSender(cfg config.Config) messaging.Provider {
+	if cfg.MessagingDriver == "log" && cfg.ArkeselAPIKey == "" && cfg.WhatsAppAccessToken == "" {
+		log.Printf("messaging: log only (set ARKESEL_API_KEY and/or WHATSAPP_ACCESS_TOKEN for live delivery)")
+		return messaging.NewRouter(nil, nil, cfg.ResendAPIKey != "")
+	}
+	var sms messaging.RichProvider
+	if cfg.ArkeselAPIKey != "" {
+		cb := ""
+		if cfg.APIPublicURL != "" {
+			cb = cfg.APIPublicURL + "/api/webhooks/arkesel"
+			if cfg.ArkeselWebhookSecret != "" {
+				cb += "?token=" + cfg.ArkeselWebhookSecret
+			}
+		}
+		sms = messaging.NewArkesel(cfg.ArkeselAPIKey, cfg.ArkeselSenderID, cfg.ArkeselDefaultCountry, cb, cfg.ArkeselSandbox)
+		log.Printf("sms: arkesel (sender=%s, sandbox=%t)", cfg.ArkeselSenderID, cfg.ArkeselSandbox)
+	} else {
+		log.Printf("sms: log only (set ARKESEL_API_KEY to deliver live SMS)")
+	}
+	var wa messaging.RichProvider
+	if cfg.WhatsAppAccessToken != "" && cfg.WhatsAppPhoneNumberID != "" {
+		wa = messaging.NewWhatsAppCloud(cfg.WhatsAppAccessToken, cfg.WhatsAppPhoneNumberID, cfg.WhatsAppAPIVersion, cfg.ArkeselDefaultCountry, messaging.WhatsAppTemplates{
+			Language:   cfg.WhatsAppTemplateLang,
+			OTP:        cfg.WhatsAppTplOTP,
+			OrderReady: cfg.WhatsAppTplOrderReady,
+			Winback:    cfg.WhatsAppTplWinback,
+			Campaign:   cfg.WhatsAppTplCampaign,
+			Receipt:    cfg.WhatsAppTplReceipt,
+		})
+		log.Printf("whatsapp: meta cloud api (%s, phone_id=%s)", cfg.WhatsAppAPIVersion, cfg.WhatsAppPhoneNumberID)
+	} else {
+		log.Printf("whatsapp: log only (set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID for Meta Cloud API)")
+	}
+	return messaging.NewRouter(sms, wa, cfg.ResendAPIKey != "")
 }

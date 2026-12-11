@@ -198,7 +198,7 @@ func (s *Service) sendGuestEmail(ctx context.Context, rest model.Restaurant, gue
 	id := primitive.NewObjectID()
 	msg := model.Message{
 		ID: id, RestaurantID: rest.ID, CampaignID: campaignID, GuestProfileID: guestID,
-		Channel: "email", To: to, Body: m.Subject, Kind: m.Kind, Status: "sent", CreatedAt: s.now(),
+		Channel: "email", To: to, Body: m.Subject, Kind: m.Kind, Status: "sent", Provider: "resend", CreatedAt: s.now(),
 	}
 	ref, err := s.mailer().SendEmail(ctx, m.Email(s.brand(), to, m.Kind+"-"+id.Hex()))
 	if err != nil {
@@ -207,6 +207,7 @@ func (s *Service) sendGuestEmail(ctx context.Context, rest model.Restaurant, gue
 		msg.ProviderRef = ref
 		if ref == "log" {
 			msg.Status = "logged"
+			msg.Provider = "log"
 		}
 	}
 	if _, logErr := s.c("messages").InsertOne(ctx, msg); logErr != nil {

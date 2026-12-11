@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PlanLimitBanner, PlanUsageBadge } from "@/components/dash/PlanLimitBanner";
 import { PageHeader, downloadFile, errText, staffApi } from "@/components/dash/Shell";
 import {
   Alert,
@@ -8,6 +9,7 @@ import {
   EmptyState,
   Field,
   Input,
+  LinkButton,
   Segmented,
   Select,
   Sheet,
@@ -17,6 +19,7 @@ import {
 } from "@/components/ui";
 import { IconDownload, IconEdit, IconExternal, IconPlus, IconTables } from "@/components/ui/icons";
 import { staffToken } from "@/lib/api";
+import { billingApi, isPlanLimitError, type BillingOverview } from "@/lib/billing";
 import { API } from "@/lib/format";
 import { useAccess } from "@/lib/rbac";
 
@@ -42,6 +45,8 @@ export default function TablesPage() {
   const toast = useToast();
   const [tables, setTables] = useState<Table[] | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [billing, setBilling] = useState<BillingOverview | null>(null);
+  const [limitErr, setLimitErr] = useState("");
 
   // Add sheet state (single named table or bulk numbered with custom prefix)
   const [adding, setAdding] = useState(false);
@@ -62,6 +67,15 @@ export default function TablesPage() {
   const [editBusy, setEditBusy] = useState(false);
   const [editErr, setEditErr] = useState("");
 
+  function refreshBilling() {
+    billingApi
+      .get()
+      .then(setBilling)
+      .catch(() => {
+        /* non-blocking */
+      });
+  }
+
   useEffect(() => {
     staffApi<Table[]>("/api/tables")
       .then(setTables)
@@ -75,6 +89,7 @@ export default function TablesPage() {
         setForm((f) => ({ ...f, branchId: f.branchId || b[0]?.id || "" }));
       })
       .catch(() => setBranches([]));
+    refreshBilling();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -113,11 +128,15 @@ export default function TablesPage() {
           }),
         });
         setTables(await staffApi("/api/tables"));
+        refreshBilling();
+        setLimitErr("");
         toast.success(`${label} is ready. Print its card next.`);
         setForm((f) => ({ ...f, label: "" }));
         setAdding(false);
       } catch (e) {
-        setErr(errText(e));
+        const msg = errText(e);
+        setErr(msg);
+        if (isPlanLimitError(e)) setLimitErr(msg);
       } finally {
         setBusy(false);
       }
@@ -136,11 +155,15 @@ export default function TablesPage() {
         }),
       });
       setTables(await staffApi("/api/tables"));
+      refreshBilling();
+      setLimitErr("");
       const n = created.length;
       toast.success(`Added ${n} ${n === 1 ? "table" : "tables"} with QR cards.`);
       setAdding(false);
     } catch (e) {
-      setErr(errText(e));
+      const msg = errText(e);
+      setErr(msg);
+      if (isPlanLimitError(e)) setLimitErr(msg);
     } finally {
       setBusy(false);
     }
@@ -182,12 +205,28 @@ export default function TablesPage() {
         title="Tables"
         description="Each table has its own QR card. Print it and stand it where guests can scan."
         actions={
-          can("tables.create") ? (
-            <Button leading={<IconPlus size={18} />} onClick={openAdd}>
-              Add table
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2.5">
+            {billing ? (
+              <PlanUsageBadge
+                used={billing.usage.tables}
+                limit={billing.usage.maxTables}
+                noun="tables"
+              />
+            ) : null}
+            {can("tables.create") ? (
+              <Button leading={<IconPlus size={18} />} onClick={openAdd}>
+                Add table
+              </Button>
+            ) : null}
+          </div>
         }
+      />
+      <PlanLimitBanner
+        plan={billing?.plan}
+        used={billing?.usage.tables}
+        limit={billing?.usage.maxTables}
+        resource="tables"
+        errorMessage={limitErr}
       />
       {tables === null ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -382,6 +421,14 @@ export default function TablesPage() {
               onChange={(seats) => setForm({ ...form, seats })}
             />
           </div>
+          {limitErr && err ? (
+            <div className="flex items-center justify-between gap-3 rounded-[16px] bg-[#f4f7ff] p-3.5 text-[13px]">
+              <span className="text-midnight">Need more tables on your plan?</span>
+              <LinkButton href="/dashboard/settings#billing" size="sm" variant="primary">
+                Upgrade plan
+              </LinkButton>
+            </div>
+          ) : null}
           <Button type="submit" size="lg" block loading={busy}>
             {addMode === "bulk"
               ? `Add ${form.count} ${form.count === 1 ? "table" : "tables"}`

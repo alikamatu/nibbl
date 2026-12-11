@@ -65,29 +65,32 @@ type QuietWindow struct {
 }
 
 type Restaurant struct {
-	ID               primitive.ObjectID `bson:"_id" json:"id"`
-	Name             string             `bson:"name" json:"name"`
-	Slug             string             `bson:"slug" json:"slug"`
-	Plan             string             `bson:"plan" json:"plan"`
-	Address          string             `bson:"address" json:"address"`
-	Phone            string             `bson:"phone" json:"phone"`
-	Timezone         string             `bson:"timezone" json:"timezone"`
-	Currency         string             `bson:"currency" json:"currency"`
-	ServiceChargeBps int                `bson:"serviceChargeBps" json:"serviceChargeBps"`
-	TaxBps           int                `bson:"taxBps" json:"taxBps"`
-	TaxLabel         string             `bson:"taxLabel" json:"taxLabel"`
-	GoogleReviewURL  string             `bson:"googleReviewUrl" json:"googleReviewUrl"`
-	QuietHours       []QuietWindow      `bson:"quietHours" json:"quietHours"`
-	WelcomeQuiet     bool               `bson:"welcomeQuiet" json:"welcomeQuiet"`
-	ReceiptQR        bool               `bson:"receiptQr" json:"receiptQr"`
-	MessageCredits   int                `bson:"messageCredits" json:"messageCredits"`
-	OnlineFeeBps     int                `bson:"onlineFeeBps" json:"onlineFeeBps"`
-	WelcomePercent   int                `bson:"welcomePercent" json:"welcomePercent"`
-	WelcomeMinSpend  int64              `bson:"welcomeMinSpend" json:"welcomeMinSpend"`
-	WelcomeDays      int                `bson:"welcomeDays" json:"welcomeDays"`
-	StreakPercent    int                `bson:"streakPercent" json:"streakPercent"`
-	StreakVisits     int                `bson:"streakVisits" json:"streakVisits"`
-	CreatedAt        time.Time          `bson:"createdAt" json:"createdAt"`
+	ID                  primitive.ObjectID `bson:"_id" json:"id"`
+	Name                string             `bson:"name" json:"name"`
+	Slug                string             `bson:"slug" json:"slug"`
+	Plan                string             `bson:"plan" json:"plan"`
+	Address             string             `bson:"address" json:"address"`
+	Phone               string             `bson:"phone" json:"phone"`
+	Timezone            string             `bson:"timezone" json:"timezone"`
+	Currency            string             `bson:"currency" json:"currency"`
+	ServiceChargeBps    int                `bson:"serviceChargeBps" json:"serviceChargeBps"`
+	TaxBps              int                `bson:"taxBps" json:"taxBps"`
+	TaxLabel            string             `bson:"taxLabel" json:"taxLabel"`
+	GoogleReviewURL     string             `bson:"googleReviewUrl" json:"googleReviewUrl"`
+	QuietHours          []QuietWindow      `bson:"quietHours" json:"quietHours"`
+	WelcomeQuiet        bool               `bson:"welcomeQuiet" json:"welcomeQuiet"`
+	ReceiptQR           bool               `bson:"receiptQr" json:"receiptQr"`
+	MessageCredits      int                `bson:"messageCredits" json:"messageCredits"`
+	MessageUsageMonth   string             `bson:"messageUsageMonth,omitempty" json:"messageUsageMonth,omitempty"`
+	MessagesUsedMonth   int                `bson:"messagesUsedMonth" json:"messagesUsedMonth"`
+	ExtraMessageCredits int                `bson:"extraMessageCredits" json:"extraMessageCredits"`
+	OnlineFeeBps        int                `bson:"onlineFeeBps" json:"onlineFeeBps"`
+	WelcomePercent      int                `bson:"welcomePercent" json:"welcomePercent"`
+	WelcomeMinSpend     int64              `bson:"welcomeMinSpend" json:"welcomeMinSpend"`
+	WelcomeDays         int                `bson:"welcomeDays" json:"welcomeDays"`
+	StreakPercent       int                `bson:"streakPercent" json:"streakPercent"`
+	StreakVisits        int                `bson:"streakVisits" json:"streakVisits"`
+	CreatedAt           time.Time          `bson:"createdAt" json:"createdAt"`
 
 	// Profile, filled in during onboarding and editable in Settings.
 	LogoURL      string     `bson:"logoUrl,omitempty" json:"logoUrl,omitempty"`
@@ -105,6 +108,28 @@ type Restaurant struct {
 	Socials      Socials    `bson:"socials" json:"socials"`
 	Hours        []DayHours `bson:"hours" json:"hours"`
 	Onboarding   Onboarding `bson:"onboarding" json:"onboarding"`
+
+	// Payouts: restaurant settlement bank / mobile money account & Paystack subaccount.
+	PayoutCountry          string     `bson:"payoutCountry,omitempty" json:"payoutCountry,omitempty"`
+	PayoutType             string     `bson:"payoutType,omitempty" json:"payoutType,omitempty"`
+	PayoutBankCode         string     `bson:"payoutBankCode,omitempty" json:"payoutBankCode,omitempty"`
+	PayoutBankName         string     `bson:"payoutBankName,omitempty" json:"payoutBankName,omitempty"`
+	PayoutAccountNumber    string     `bson:"payoutAccountNumber,omitempty" json:"-"`
+	PayoutAccountName      string     `bson:"payoutAccountName,omitempty" json:"payoutAccountName,omitempty"`
+	PaystackSubaccountCode string     `bson:"paystackSubaccountCode,omitempty" json:"paystackSubaccountCode,omitempty"`
+	PaystackSubaccountLive bool       `bson:"paystackSubaccountLive,omitempty" json:"paystackSubaccountLive,omitempty"`
+	PayoutUpdatedAt        *time.Time `bson:"payoutUpdatedAt,omitempty" json:"payoutUpdatedAt,omitempty"`
+
+	// Subscription billing & 30-day free trial.
+	BillingStatus        string     `bson:"billingStatus,omitempty" json:"billingStatus,omitempty"`
+	BillingInterval      string     `bson:"billingInterval,omitempty" json:"billingInterval,omitempty"`
+	TrialEndsAt          *time.Time `bson:"trialEndsAt,omitempty" json:"trialEndsAt,omitempty"`
+	CurrentPeriodEnd     *time.Time `bson:"currentPeriodEnd,omitempty" json:"currentPeriodEnd,omitempty"`
+	ExtraBranches        int        `bson:"extraBranches,omitempty" json:"extraBranches"`
+	PaystackCustomerCode string     `bson:"paystackCustomerCode,omitempty" json:"-"`
+	PaystackAuthCode     string     `bson:"paystackAuthCode,omitempty" json:"-"`
+	PaystackCardBrand    string     `bson:"paystackCardBrand,omitempty" json:"paystackCardBrand,omitempty"`
+	PaystackCardLast4    string     `bson:"paystackCardLast4,omitempty" json:"paystackCardLast4,omitempty"`
 }
 
 // Socials holds full profile links, normalised from handles or URLs.
@@ -309,6 +334,7 @@ type Order struct {
 	CouponLabel    string             `bson:"couponLabel,omitempty" json:"couponLabel,omitempty"`
 	ServiceCharge  int64              `bson:"serviceCharge" json:"serviceCharge"`
 	Tax            int64              `bson:"tax" json:"tax"`
+	Tip            int64              `bson:"tip" json:"tip"`
 	Total          int64              `bson:"total" json:"total"`
 	PaymentMethod  string             `bson:"paymentMethod,omitempty" json:"paymentMethod,omitempty"`
 	Splits         []Split            `bson:"splits" json:"splits"`
@@ -332,6 +358,26 @@ type Payment struct {
 	PaidAt       *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
 }
 
+// BillingPayment tracks a Paystack subscription, extra-branch, or message-pack purchase.
+type BillingPayment struct {
+	ID             primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	Reference      string             `bson:"reference" json:"reference"`
+	Kind           string             `bson:"kind" json:"kind"` // "subscription" | "extra_branches" | "message_pack"
+	Plan           string             `bson:"plan" json:"plan"`
+	Interval       string             `bson:"interval" json:"interval"`
+	ExtraBranches  int                `bson:"extraBranches" json:"extraBranches"`
+	AddedBranches  int                `bson:"addedBranches,omitempty" json:"addedBranches,omitempty"`
+	MessageCredits int                `bson:"messageCredits,omitempty" json:"messageCredits,omitempty"`
+	PackID         string             `bson:"packId,omitempty" json:"packId,omitempty"`
+	Amount         int64              `bson:"amount" json:"amount"`
+	Currency       string             `bson:"currency" json:"currency"`
+	Status         string             `bson:"status" json:"status"`
+	Channel        string             `bson:"channel,omitempty" json:"channel,omitempty"`
+	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
+	PaidAt         *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
+}
+
 type Receipt struct {
 	ID             primitive.ObjectID `bson:"_id" json:"id"`
 	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
@@ -349,6 +395,7 @@ type Receipt struct {
 	ServiceBps     int                `bson:"serviceBps" json:"serviceBps"`
 	Tax            int64              `bson:"tax" json:"tax"`
 	TaxLabel       string             `bson:"taxLabel" json:"taxLabel"`
+	Tip            int64              `bson:"tip" json:"tip"`
 	Total          int64              `bson:"total" json:"total"`
 	PaymentMethod  string             `bson:"paymentMethod" json:"paymentMethod"`
 	Currency       string             `bson:"currency" json:"currency"`
@@ -474,18 +521,26 @@ type Campaign struct {
 }
 
 type Message struct {
-	ID             primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	CampaignID     primitive.ObjectID `bson:"campaignId,omitempty" json:"campaignId,omitempty"`
-	GuestProfileID primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
-	Channel        string             `bson:"channel" json:"channel"`
-	To             string             `bson:"to" json:"to"`
-	Body           string             `bson:"body" json:"body"`
-	Status         string             `bson:"status" json:"status"`
-	Kind           string             `bson:"kind" json:"kind"`
-	ProviderRef    string             `bson:"providerRef,omitempty" json:"providerRef,omitempty"`
-	Error          string             `bson:"error,omitempty" json:"error,omitempty"`
-	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
+	ID                primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID      primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	CampaignID        primitive.ObjectID `bson:"campaignId,omitempty" json:"campaignId,omitempty"`
+	GuestProfileID    primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
+	OrderID           primitive.ObjectID `bson:"orderId,omitempty" json:"orderId,omitempty"`
+	Channel           string             `bson:"channel" json:"channel"`
+	To                string             `bson:"to" json:"to"`
+	Body              string             `bson:"body" json:"body"`
+	Status            string             `bson:"status" json:"status"`
+	Kind              string             `bson:"kind" json:"kind"`
+	Provider          string             `bson:"provider,omitempty" json:"provider,omitempty"`
+	ProviderRef       string             `bson:"providerRef,omitempty" json:"providerRef,omitempty"`
+	FallbackFrom      string             `bson:"fallbackFrom,omitempty" json:"fallbackFrom,omitempty"`
+	FallbackError     string             `bson:"fallbackError,omitempty" json:"fallbackError,omitempty"`
+	FallbackMessageID primitive.ObjectID `bson:"fallbackMessageId,omitempty" json:"fallbackMessageId,omitempty"`
+	Error             string             `bson:"error,omitempty" json:"error,omitempty"`
+	CreatedAt         time.Time          `bson:"createdAt" json:"createdAt"`
+	DeliveredAt       *time.Time         `bson:"deliveredAt,omitempty" json:"deliveredAt,omitempty"`
+	ReadAt            *time.Time         `bson:"readAt,omitempty" json:"readAt,omitempty"`
+	UpdatedAt         *time.Time         `bson:"updatedAt,omitempty" json:"updatedAt,omitempty"`
 }
 
 type Job struct {
@@ -550,6 +605,13 @@ func (i *Item) Normalize() {
 }
 
 func (r *Restaurant) Normalize() {
+	if !ValidPlan(r.Plan) {
+		r.Plan = PlanStarter
+	}
+	r.OnlineFeeBps = PlanSpecFor(r.Plan).OnlineFeeBps
+	if r.BillingInterval == "" {
+		r.BillingInterval = IntervalMonthly
+	}
 	if r.QuietHours == nil {
 		r.QuietHours = []QuietWindow{}
 	}

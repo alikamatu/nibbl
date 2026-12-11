@@ -81,6 +81,8 @@ export const auth = {
     email: string;
     password: string;
     currency: string;
+    plan?: string;
+    interval?: string;
     acceptTerms: boolean;
     newsletter: boolean;
   }) => post<StaffSession>("/api/auth/signup", input),

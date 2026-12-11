@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { PlanLimitBanner, PlanUsageBadge } from "@/components/dash/PlanLimitBanner";
 import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
 import {
   Alert,
@@ -9,6 +10,7 @@ import {
   EmptyState,
   Field,
   Input,
+  LinkButton,
   Select,
   Sheet,
   SkeletonRows,
@@ -17,6 +19,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { IconExternal, IconPlus, IconSend, IconStaff, IconX } from "@/components/ui/icons";
+import { billingApi, isPlanLimitError, type BillingOverview } from "@/lib/billing";
 import { useAccess, type Role } from "@/lib/rbac";
 import { readSession } from "@/lib/session";
 
@@ -79,6 +82,8 @@ export default function StaffPage() {
   const [rows, setRows] = useState<Staff[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [billing, setBilling] = useState<BillingOverview | null>(null);
+  const [limitErr, setLimitErr] = useState("");
   const [form, setForm] = useState<Form | null>(null);
   const [errs, setErrs] = useState<{
     name?: string;
@@ -98,6 +103,12 @@ export default function StaffPage() {
     setRows(s);
     setRoles(r);
     setBranches(b);
+    billingApi
+      .get()
+      .then(setBilling)
+      .catch(() => {
+        /* non-blocking */
+      });
   }
   useEffect(() => {
     load().catch((e) => {
@@ -180,10 +191,14 @@ export default function StaffPage() {
         toast.success(`Invitation sent to ${res.email}.`);
       }
       await load();
+      setLimitErr("");
       setForm(null);
     } catch (e) {
       const msg = errText(e);
-      if (/email/i.test(msg)) setErrs({ email: msg });
+      if (isPlanLimitError(e)) {
+        setLimitErr(msg);
+        setErrs({ form: msg });
+      } else if (/email/i.test(msg)) setErrs({ email: msg });
       else setErrs({ form: msg });
     } finally {
       setBusy(false);
@@ -280,12 +295,28 @@ export default function StaffPage() {
         title="Staff"
         description="Invite teammates by email — they pick their own password and get the access set by their role."
         actions={
-          can("staff.create") ? (
-            <Button leading={<IconPlus size={18} />} onClick={openAdd} disabled={!roles.length}>
-              Invite staff
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2.5">
+            {billing ? (
+              <PlanUsageBadge
+                used={billing.usage.staff}
+                limit={billing.usage.maxStaff}
+                noun="active staff"
+              />
+            ) : null}
+            {can("staff.create") ? (
+              <Button leading={<IconPlus size={18} />} onClick={openAdd} disabled={!roles.length}>
+                Invite staff
+              </Button>
+            ) : null}
+          </div>
         }
+      />
+      <PlanLimitBanner
+        plan={billing?.plan}
+        used={billing?.usage.staff}
+        limit={billing?.usage.maxStaff}
+        resource="staff"
+        errorMessage={limitErr}
       />
 
       {devNotice ? (
@@ -479,7 +510,16 @@ export default function StaffPage() {
                 invitation email.
               </Alert>
             ) : null}
-            {errs.form ? <Alert tone="error">{errs.form}</Alert> : null}
+            {errs.form ? (
+              <div className="grid gap-2.5">
+                <Alert tone="error">{errs.form}</Alert>
+                {limitErr ? (
+                  <LinkButton href="/dashboard/settings#billing" size="sm" variant="primary">
+                    Upgrade plan in Billing
+                  </LinkButton>
+                ) : null}
+              </div>
+            ) : null}
             <Button
               type="submit"
               size="lg"

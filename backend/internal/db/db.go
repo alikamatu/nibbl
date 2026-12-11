@@ -48,6 +48,10 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 			{Keys: bson.D{{Key: "guestProfileId", Value: 1}, {Key: "paidAt", Value: -1}}},
 		}},
 		{"payments", []mongo.IndexModel{{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()}}},
+		{"billing_payments", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+		}},
 		{"receipts", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "number", Value: 1}}, Options: uniq()},
 			{Keys: bson.D{{Key: "orderId", Value: 1}}, Options: uniq()},
@@ -67,7 +71,10 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 		{"jobs", []mongo.IndexModel{{Keys: bson.D{{Key: "status", Value: 1}, {Key: "runAt", Value: 1}}}}},
 		{"waiter_calls", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}, {Key: "createdAt", Value: -1}}}}},
 		{"feedback", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
-		{"messages", []mongo.IndexModel{{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}}}},
+		{"messages", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+			{Keys: bson.D{{Key: "providerRef", Value: 1}}},
+		}},
 		{"password_resets", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "tokenHash", Value: 1}}, Options: uniq()},
 			{Keys: bson.D{{Key: "staffId", Value: 1}, {Key: "createdAt", Value: -1}}},

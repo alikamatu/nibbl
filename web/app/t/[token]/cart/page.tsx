@@ -3,10 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useGuest } from "@/components/guest/GuestFrame";
+import { computeTipCents, type TipChoice, TipSelector } from "@/components/guest/TipSelector";
 import {
   Alert,
   Badge,
   Button,
+  Checkbox,
+  ChipGroup,
   EmptyState,
   Field,
   Input,
@@ -18,7 +21,7 @@ import {
   useToast,
 } from "@/components/ui";
 import { IconChevronRight, IconOrders, IconTicket } from "@/components/ui/icons";
-import { api } from "@/lib/api";
+import { api, saveGuest } from "@/lib/api";
 import { money, when } from "@/lib/format";
 
 const orderStatusLabel: Record<string, string> = {
@@ -52,7 +55,14 @@ export default function CartPage() {
   const router = useRouter();
   const toast = useToast();
   const [code, setCode] = useState("");
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestConsent, setGuestConsent] = useState(true);
   const [payMode, setPayMode] = useState<"pay_now" | "pay_later">("pay_now");
+  const [payChannel, setPayChannel] = useState<"any" | "mobile_money" | "card">("any");
+  const [tipChoice, setTipChoice] = useState<TipChoice>("none");
+  const [customTip, setCustomTip] = useState("");
   const [confirmCounterOpen, setConfirmCounterOpen] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -74,7 +84,8 @@ export default function CartPage() {
       : 0;
   const estTax =
     data.restaurant.taxBps > 0 ? Math.floor((sub * data.restaurant.taxBps + 5000) / 10000) : 0;
-  const estTotal = sub + estService + estTax;
+  const tipAmount = computeTipCents(sub, tipChoice, customTip);
+  const estTotal = sub + estService + estTax + tipAmount;
 
   async function qty(id: string, name: string, next: number) {
     setBusy(id);
@@ -98,10 +109,33 @@ export default function CartPage() {
     setErr("");
     setBusy(mode);
     try {
+      let activeGuestToken = guestToken;
+      let receiptEmail = data?.guest?.email || guestEmail.trim();
+      const hasNewContact = !data?.guest && (guestPhone.trim() !== "" || guestEmail.trim() !== "");
+      if (hasNewContact) {
+        const reg = await api<{ token?: string; guest?: { name?: string; email?: string } }>(
+          `/api/t/${token}/register`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: guestName.trim(),
+              phone: guestPhone.trim(),
+              email: guestEmail.trim(),
+              consent: guestConsent,
+            }),
+          }
+        );
+        if (reg.token) {
+          activeGuestToken = reg.token;
+          saveGuest(token, reg.token, reg.guest?.name || guestName.trim());
+        }
+        if (reg.guest?.email) receiptEmail = reg.guest.email;
+      }
+
       const order = await api<{ id: string }>(`/api/t/${token}/orders`, {
         method: "POST",
-        token: guestToken,
-        body: JSON.stringify({ couponCode: code.trim() }),
+        token: activeGuestToken,
+        body: JSON.stringify({ couponCode: code.trim(), tip: tipAmount }),
       });
       if (mode === "split") {
         await reload();
@@ -114,14 +148,17 @@ export default function CartPage() {
           method: "POST",
           body: JSON.stringify({
             method: mode === "pay_later" ? "pay_later" : "paystack",
-            channel: "card",
+            channel: payChannel === "any" ? "" : payChannel,
+            email: receiptEmail,
           }),
         }
       );
       if (res.authorizationUrl) {
         const url = new URL(res.authorizationUrl);
-        url.searchParams.set("token", token);
-        url.searchParams.set("order", order.id);
+        if (url.pathname === "/pay/mock") {
+          url.searchParams.set("token", token);
+          url.searchParams.set("order", order.id);
+        }
         window.location.href = url.toString();
         return;
       }
@@ -243,6 +280,17 @@ export default function CartPage() {
                 </Field>
               </div>
 
+              <div className="mt-5">
+                <TipSelector
+                  subtotal={sub}
+                  currency={cur}
+                  choice={tipChoice}
+                  customMajor={customTip}
+                  onChoiceChange={setTipChoice}
+                  onCustomChange={setCustomTip}
+                />
+              </div>
+
               <div className="mt-6 grid gap-1.5">
                 <div className="flex justify-between text-[14px] text-slate">
                   <span>Subtotal</span>
@@ -260,6 +308,12 @@ export default function CartPage() {
                     <span className="money">{money(estTax, cur)}</span>
                   </div>
                 ) : null}
+                {tipAmount > 0 ? (
+                  <div className="flex justify-between text-[14px] text-slate">
+                    <span>Tip</span>
+                    <span className="money">{money(tipAmount, cur)}</span>
+                  </div>
+                ) : null}
                 <div className="guest-total mt-1">
                   <span>{code.trim() ? "Estimated total" : "Total"}</span>
                   <span className="money">{money(estTotal, cur)}</span>
@@ -272,6 +326,70 @@ export default function CartPage() {
               </div>
 
               <div className="mt-6">
+                {data.guest ? (
+                  <div className="u-surface flex items-center justify-between gap-3 px-4 py-3 text-[14px]">
+                    <div className="min-w-0">
+                      <p className="font-semibold">
+                        Ordering as {data.guest.name || data.guest.phone || data.guest.email}
+                      </p>
+                      <p className="truncate text-[12.5px] text-slate">
+                        {[data.guest.phone, data.guest.email].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    <Badge tone="green" dot>
+                      Saved
+                    </Badge>
+                  </div>
+                ) : (
+                  <section className="u-surface grid gap-3.5 p-4">
+                    <div>
+                      <p className="font-heading text-[16px] font-bold">Your details</p>
+                      <p className="mt-0.5 text-[13px] text-slate">
+                        Optional — add your phone or email to get your digital receipt and track
+                        rewards.
+                      </p>
+                    </div>
+                    <Field label="Your name" optional>
+                      <Input
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Ama Mensah"
+                        autoComplete="name"
+                        maxLength={80}
+                      />
+                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Phone" optional>
+                        <Input
+                          type="tel"
+                          inputMode="tel"
+                          value={guestPhone}
+                          onChange={(e) => setGuestPhone(e.target.value)}
+                          placeholder="024 000 0000"
+                          autoComplete="tel"
+                        />
+                      </Field>
+                      <Field label="Email" optional>
+                        <Input
+                          type="email"
+                          inputMode="email"
+                          value={guestEmail}
+                          onChange={(e) => setGuestEmail(e.target.value)}
+                          placeholder="ama@example.com"
+                          autoComplete="email"
+                        />
+                      </Field>
+                    </div>
+                    <Checkbox
+                      checked={guestConsent}
+                      onChange={setGuestConsent}
+                      label={`Yes, ${data.restaurant.name} can send me offers and updates.`}
+                    />
+                  </section>
+                )}
+              </div>
+
+              <div className="mt-6 grid gap-3">
                 <RadioGroup
                   legend="How would you like to pay?"
                   value={payMode}
@@ -281,7 +399,7 @@ export default function CartPage() {
                       value: "pay_now",
                       label: "Pay now",
                       description:
-                        "Card or Mobile Money. Confirm payment first to send your order to the kitchen.",
+                        "Card or Mobile Money via Paystack. Confirm payment first to send your order to the kitchen.",
                     },
                     {
                       value: "pay_later",
@@ -291,6 +409,20 @@ export default function CartPage() {
                     },
                   ]}
                 />
+                {payMode === "pay_now" ? (
+                  <div className="pl-1">
+                    <ChipGroup
+                      label="Payment channel"
+                      value={payChannel}
+                      onChange={setPayChannel}
+                      options={[
+                        { value: "any", label: "Card or MoMo" },
+                        { value: "mobile_money", label: "Mobile Money" },
+                        { value: "card", label: "Card" },
+                      ]}
+                    />
+                  </div>
+                ) : null}
               </div>
 
               {err ? (

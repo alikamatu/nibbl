@@ -54,55 +54,109 @@ export const features: Feature[] = [
   },
 ];
 
-export type Plan = { id: string; name: string; d: string; items: string[]; featured?: boolean };
+export type Plan = {
+  id: "starter" | "growth" | "pro";
+  name: string;
+  d: string;
+  monthlyGhs: number;
+  yearlyGhs: number;
+  onlineFee: string;
+  tables: number;
+  staff: number;
+  branches: number;
+  extraBranchGhs?: number;
+  messages: string;
+  items: string[];
+  featured?: boolean;
+};
 
 export const plans: Plan[] = [
   {
     id: "starter",
     name: "Starter",
     d: "Everything a table needs to order and pay.",
+    monthlyGhs: 149,
+    yearlyGhs: 1490,
+    onlineFee: "1.5%",
+    tables: 20,
+    staff: 4,
+    branches: 1,
+    messages: "500, alerts and login codes only",
     items: [
-      "Menu, orders and tables",
-      "QR table cards",
-      "Waiter calls",
-      "Coupons and receipts",
-      "Basic customer list",
+      "Up to 20 tables, 4 staff logins, 1 branch",
+      "1.5% online order fee (0% on tips)",
+      "500 messages/month (alerts & login codes)",
+      "QR table cards, live orders & waiter calls",
+      "Coupons, digital receipts & customer list",
     ],
   },
   {
     id: "growth",
     name: "Growth",
-    d: "Know your guests and talk to them.",
+    d: "Know your guests, run campaigns and expand branches.",
+    monthlyGhs: 349,
+    yearlyGhs: 3490,
+    onlineFee: "1%",
+    tables: 70,
+    staff: 15,
+    branches: 3,
+    extraBranchGhs: 99,
+    messages: "1,500, campaigns included",
     items: [
       "Everything in Starter",
-      "Customer tags",
-      "SMS, WhatsApp and email campaigns",
-      "Taste memory: the usual",
-      "Feedback inbox",
+      "Up to 70 tables, 15 staff logins, 3 branches",
+      "Extra branches at GH₵ 99/month",
+      "1% online order fee (0% on tips)",
+      "1,500 messages/month — SMS, WhatsApp & email campaigns",
+      "Customer tags, taste memory & feedback inbox",
     ],
   },
   {
     id: "pro",
     name: "Pro",
-    d: "Bring them back on autopilot.",
+    d: "Bring regulars back on autopilot across every location.",
+    monthlyGhs: 749,
+    yearlyGhs: 7490,
+    onlineFee: "0.75%",
+    tables: 200,
+    staff: 50,
+    branches: 15,
+    extraBranchGhs: 99,
+    messages: "4,000, campaigns included",
     items: [
       "Everything in Growth",
-      "Quiet-hour coupons",
-      "Streak rewards",
-      "Automated win-back",
-      "Analytics and sales statements",
-      "More than one branch",
+      "Up to 200 tables, 50 staff logins, 15 branches",
+      "Extra branches at GH₵ 99/month",
+      "0.75% online order fee (0% on tips)",
+      "4,000 messages/month, streak rewards & automated win-back",
+      "Quiet-hour coupons, analytics & sales statements",
     ],
     featured: true,
   },
 ];
 
 /** Plan comparison rows: [label, starter, growth, pro]. */
-export const comparison: Array<[string, boolean, boolean, boolean]> = [
+export const comparison: Array<[string, boolean | string, boolean | string, boolean | string]> = [
+  ["Monthly price", "GH₵ 149", "GH₵ 349", "GH₵ 749"],
+  ["Yearly billing (2 months free)", "GH₵ 1,490/yr", "GH₵ 3,490/yr", "GH₵ 7,490/yr"],
+  ["30-day free trial, no card needed", true, true, true],
+  ["Online order fee", "1.5%", "1%", "0.75%"],
+  ["Platform fee on guest tips", "0%", "0%", "0%"],
+  ["Tables", "20", "70", "200"],
+  ["Staff logins", "4", "15", "50"],
+  ["Multiple branches", false, true, true],
+  ["Branches included", "1", "3 (+GH₵ 99/mo extra)", "15 (+GH₵ 99/mo extra)"],
+  [
+    "Messages a month",
+    "500 (alerts & login codes)",
+    "1,500 (campaigns included)",
+    "4,000 (campaigns included)",
+  ],
   ["Digital menu with photos and modifiers", true, true, true],
   ["Orders, tables and QR table cards", true, true, true],
   ["Waiter calls: water, bill, help", true, true, true],
   ["Card and mobile money payments", true, true, true],
+  ["Tips at checkout (5%, 10%, 15% or custom)", true, true, true],
   ["Pay later, marked paid at the counter", true, true, true],
   ["Coupons and receipts", true, true, true],
   ["Basic customer list", true, true, true],
@@ -114,7 +168,6 @@ export const comparison: Array<[string, boolean, boolean, boolean]> = [
   ["Streak rewards", false, false, true],
   ["Automated win-back on day 1, 7 and 21", false, false, true],
   ["Analytics and sales statements", false, false, true],
-  ["More than one branch", false, false, true],
 ];
 
 export type QA = { q: string; a: string };
@@ -151,7 +204,7 @@ export const faqs: QA[] = [
   },
   {
     q: "Can I run more than one branch?",
-    a: "Yes, on the Pro plan. Every branch shares one menu, customer list and set of coupons, and each staff member can be tied to a branch.",
+    a: "Yes, on Growth (3 branches included) and Pro (15 branches included). Need more locations? You can add extra branches on Growth or Pro for GH₵ 99 a month each. Every branch shares one menu, customer list and set of coupons, and each staff member can be tied to a branch.",
   },
   {
     q: "Can guests stop marketing messages?",

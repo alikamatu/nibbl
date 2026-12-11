@@ -34,6 +34,21 @@ type MenuPayload struct {
 func publicRestaurant(r model.Restaurant) model.Restaurant {
 	r.MessageCredits = 0
 	r.Onboarding = model.Onboarding{}
+	r.PayoutCountry = ""
+	r.PayoutType = ""
+	r.PayoutBankCode = ""
+	r.PayoutBankName = ""
+	r.PayoutAccountName = ""
+	r.PaystackSubaccountCode = ""
+	r.PaystackSubaccountLive = false
+	r.PayoutUpdatedAt = nil
+	r.BillingStatus = ""
+	r.BillingInterval = ""
+	r.TrialEndsAt = nil
+	r.CurrentPeriodEnd = nil
+	r.ExtraBranches = 0
+	r.PaystackCardBrand = ""
+	r.PaystackCardLast4 = ""
 	r.Normalize()
 	return r
 }
@@ -623,6 +638,13 @@ func (s *Service) SaveTable(ctx context.Context, actor Actor, id primitive.Objec
 		return model.Table{}, E(400, "Keep the table name under 40 characters.")
 	}
 	if id.IsZero() {
+		rest, err := s.restaurant(ctx, actor.RestaurantID)
+		if err != nil {
+			return model.Table{}, err
+		}
+		if err := s.checkTableAllowance(ctx, rest, 1); err != nil {
+			return model.Table{}, err
+		}
 		if seats < 1 || seats > 30 {
 			seats = 4
 		}
@@ -631,7 +653,7 @@ func (s *Service) SaveTable(ctx context.Context, actor Actor, id primitive.Objec
 		if b := actor.Branch(branchID); !b.IsZero() {
 			filter["_id"] = b // branch-bound staff add tables to their own branch only
 		}
-		err := s.c("branches").FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{Key: "createdAt", Value: 1}})).Decode(&branch)
+		err = s.c("branches").FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{Key: "createdAt", Value: 1}})).Decode(&branch)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return model.Table{}, E(404, "We couldn't find that branch.")
 		}
@@ -767,6 +789,13 @@ func (s *Service) saveStaff(ctx context.Context, actor Actor, id primitive.Objec
 	}
 
 	if id.IsZero() {
+		rest, err := s.restaurant(ctx, actor.RestaurantID)
+		if err != nil {
+			return model.Staff{}, "", err
+		}
+		if err := s.checkStaffAllowance(ctx, rest, 1); err != nil {
+			return model.Staff{}, "", err
+		}
 		if err := s.canAssign(actor, roleKey, rolePerms); err != nil {
 			return model.Staff{}, "", err
 		}
@@ -777,7 +806,7 @@ func (s *Service) saveStaff(ctx context.Context, actor Actor, id primitive.Objec
 			// No password until they accept: nobody can sign in as them meanwhile.
 			InvitePending: true, InvitedAt: &now, InvitedBy: actor.StaffID,
 		}
-		_, err := s.c("staff").InsertOne(ctx, st)
+		_, err = s.c("staff").InsertOne(ctx, st)
 		if mongo.IsDuplicateKeyError(err) {
 			return st, "", E(409, "That email is already in use.")
 		}
@@ -806,6 +835,15 @@ func (s *Service) saveStaff(ctx context.Context, actor Actor, id primitive.Objec
 	active := st.Active
 	if in.Active != nil {
 		active = *in.Active
+	}
+	if !st.Active && active {
+		rest, err := s.restaurant(ctx, actor.RestaurantID)
+		if err != nil {
+			return st, "", err
+		}
+		if err := s.checkStaffAllowance(ctx, rest, 1); err != nil {
+			return st, "", err
+		}
 	}
 	roleChanged := roleKey != st.Role || roleID != st.RoleID
 	accessChanged := roleChanged || branch != st.BranchID || active != st.Active
@@ -930,14 +968,8 @@ func (s *Service) SaveBranch(ctx context.Context, actor Actor, id primitive.Obje
 		return model.Branch{}, E(400, "Give the branch a name.")
 	}
 	if id.IsZero() {
-		n, err := s.c("branches").CountDocuments(ctx, bson.M{"restaurantId": actor.RestaurantID})
-		if err != nil {
+		if err := s.checkBranchAllowance(ctx, rest, 1); err != nil {
 			return model.Branch{}, err
-		}
-		if n >= 1 {
-			if err := s.requirePlan(rest, model.PlanPro); err != nil {
-				return model.Branch{}, E(403, "Multi-branch is part of Pro.")
-			}
 		}
 		b := model.Branch{ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, Name: name, Address: address, CreatedAt: s.now()}
 		_, err = s.c("branches").InsertOne(ctx, b)
@@ -1019,9 +1051,7 @@ func (s *Service) UpdateSettings(ctx context.Context, actor Actor, in model.Rest
 	if in.StreakVisits > 0 {
 		rest.StreakVisits = in.StreakVisits
 	}
-	if in.OnlineFeeBps >= 0 {
-		rest.OnlineFeeBps = in.OnlineFeeBps
-	}
+	rest.OnlineFeeBps = model.PlanSpecFor(rest.Plan).OnlineFeeBps
 	_, err = s.c("restaurants").ReplaceOne(ctx, bson.M{"_id": rest.ID}, rest)
 	if err == nil {
 		s.invalidateRestaurant(ctx, rest.ID)

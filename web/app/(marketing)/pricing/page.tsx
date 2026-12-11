@@ -53,7 +53,7 @@ export default function PricingPage() {
       <PageHero
         label="Pricing"
         title={["Plans that grow", "with your tables."]}
-        lead="Every plan includes the guest menu, orders, payments and receipts. Move up when you want to know your guests and bring them back. Every new restaurant starts on Starter."
+        lead="Every plan includes a 30-day free trial with no card needed, QR ordering, Paystack payments, fee-free tips, and digital receipts. Pay monthly, or save two months with yearly billing."
       />
 
       <section className="mx-auto max-w-[1320px] px-5 md:px-10" aria-label="Plans">
@@ -105,9 +105,13 @@ export default function PricingPage() {
               {comparison.map(([label, ...on]) => (
                 <tr key={label}>
                   <th scope="row">{label}</th>
-                  {on.map((has, i) => (
+                  {on.map((cell, i) => (
                     <td key={i} className={plans[i].featured ? "pro-col" : ""}>
-                      {has ? (
+                      {typeof cell === "string" ? (
+                        <span className="font-mono text-[13.5px] font-semibold text-midnight">
+                          {cell}
+                        </span>
+                      ) : cell ? (
                         <Yes />
                       ) : (
                         <span className="text-slate/50" aria-label="Not included">

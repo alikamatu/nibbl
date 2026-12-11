@@ -16,10 +16,15 @@ const symbols: Record<string, string> = {
   CHF: "CHF",
 };
 
+/** Returns the display symbol for an ISO currency code. */
+export function currencySymbol(currency = "GHS") {
+  const code = (currency || "GHS").toUpperCase();
+  return symbols[code] || code;
+}
+
 /** One formatter for every amount. Minor units in, symbol and two decimals out. */
 export function money(cents: number | undefined | null, currency = "GHS") {
-  const code = (currency || "GHS").toUpperCase();
-  const symbol = symbols[code] || code;
+  const symbol = currencySymbol(currency);
   const n = cents ?? 0;
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);

@@ -54,10 +54,22 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 405, map[string]string{"error": "That action isn't allowed here."})
 	})
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, map[string]string{"status": "ok"})
+		mode := "mock"
+		if s.Svc != nil && s.Svc.Pay != nil {
+			mode = s.Svc.Pay.EffectiveMode()
+		}
+		resp := map[string]any{"status": "ok", "paystack": mode}
+		if s.Svc != nil {
+			resp["messaging"] = s.Svc.MessagingProviders()
+		}
+		writeJSON(w, 200, resp)
 	})
 	r.Get("/api/ws", s.ws)
 	r.Post("/api/webhooks/resend", s.resendWebhook)
+	r.Post("/api/webhooks/arkesel", s.arkeselWebhook)
+	r.Get("/api/webhooks/arkesel", s.arkeselWebhook)
+	r.Get("/api/webhooks/whatsapp", s.whatsappWebhookVerify)
+	r.Post("/api/webhooks/whatsapp", s.whatsappWebhook)
 	if !s.Cfg.Production() {
 		r.Get("/dev/emails", s.emailPreviews)
 		r.Get("/dev/emails/{kind}", s.emailPreview)
@@ -77,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/api/webhooks/paystack", s.webhook)
 	r.Post("/api/payments/mock/complete", s.mockPay)
 	r.Get("/api/payments/status", s.payStatus)
+	r.Get("/api/payments/verify", s.payVerify)
+	r.Post("/api/payments/verify", s.payVerify)
 	r.Get("/api/guest/receipts", s.receiptsByPhone)
 	r.Get("/api/r/{number}", s.publicReceipt)
 	r.Get("/api/r/{number}/pdf", s.publicReceiptPDF)
@@ -88,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	r.Route("/api/t/{token}", func(r chi.Router) {
 		r.Get("/", s.menu)
 		r.Post("/recognise", s.recognise)
+		r.Post("/register", s.registerGuest)
 		r.Post("/otp", s.otp)
 		r.Post("/otp/verify", s.verifyOTP)
 		r.Post("/cart/lines", s.addLine)
@@ -149,6 +164,53 @@ func (s *Server) resendWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Svc.RecordEmailEvent(r.Context(), ev); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) arkeselWebhook(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		token = bearer(r)
+	}
+	sig := r.Header.Get("X-Arkesel-Signature")
+	q := r.URL.Query()
+	qid := q.Get("sms_id")
+	if qid == "" {
+		qid = q.Get("id")
+	}
+	qstatus := q.Get("status")
+	if err := s.Svc.ApplyArkeselWebhook(r.Context(), body, sig, token, qid, qstatus); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) whatsappWebhookVerify(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	mode := q.Get("hub.mode")
+	token := q.Get("hub.verify_token")
+	challenge := q.Get("hub.challenge")
+	if mode == "subscribe" && s.Cfg.WhatsAppVerifyToken != "" && token == s.Cfg.WhatsAppVerifyToken {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(challenge))
+		return
+	}
+	writeJSON(w, 403, map[string]string{"error": "WhatsApp webhook verification failed."})
+}
+
+func (s *Server) whatsappWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Could not read webhook body."})
+		return
+	}
+	if err := s.Svc.ApplyWhatsAppWebhook(r.Context(), body, r.Header.Get("X-Hub-Signature-256")); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -530,9 +592,43 @@ func (s *Server) usual(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"cart": cart, "skipped": skipped})
 }
 
+func (s *Server) registerGuest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name    string `json:"name"`
+		Phone   string `json:"phone"`
+		Email   string `json:"email"`
+		Consent bool   `json:"consent"`
+		OrderID string `json:"orderId"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read your details. Check them and try again."})
+		return
+	}
+	oidVal, _ := primitive.ObjectIDFromHex(in.OrderID)
+	out, err := s.Svc.RegisterGuest(r.Context(), chi.URLParam(r, "token"), service.RegisterInput{
+		Name:    in.Name,
+		Phone:   in.Phone,
+		Email:   in.Email,
+		Consent: in.Consent,
+		OrderID: oidVal,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		CouponCode string `json:"couponCode"`
+		Tip        int64  `json:"tip"`
+		Guest      *struct {
+			Name    string `json:"name"`
+			Phone   string `json:"phone"`
+			Email   string `json:"email"`
+			Consent bool   `json:"consent"`
+		} `json:"guest"`
 	}
 	_ = readJSON(r, &in)
 	tc, err := s.Svc.TableByToken(r.Context(), chi.URLParam(r, "token"))
@@ -543,8 +639,17 @@ func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 	var gid primitive.ObjectID
 	if g := s.optionalGuest(r, tc.Restaurant.ID); g != nil {
 		gid = g.ID
+	} else if in.Guest != nil && (strings.TrimSpace(in.Guest.Phone) != "" || strings.TrimSpace(in.Guest.Email) != "") {
+		if reg, err := s.Svc.RegisterGuest(r.Context(), chi.URLParam(r, "token"), service.RegisterInput{
+			Name:    in.Guest.Name,
+			Phone:   in.Guest.Phone,
+			Email:   in.Guest.Email,
+			Consent: in.Guest.Consent,
+		}); err == nil && reg.Guest != nil {
+			gid = reg.Guest.ID
+		}
 	}
-	order, err := s.Svc.PlaceOrder(r.Context(), chi.URLParam(r, "token"), in.CouponCode, gid)
+	order, err := s.Svc.PlaceOrderWithTip(r.Context(), chi.URLParam(r, "token"), in.CouponCode, gid, in.Tip)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -571,13 +676,21 @@ func (s *Server) pay(w http.ResponseWriter, r *http.Request) {
 		Channel string `json:"channel"`
 		SplitID string `json:"splitId"`
 		Email   string `json:"email"`
+		Tip     *int64 `json:"tip"`
 	}
 	_ = readJSON(r, &in)
 	id, ok := oid(w, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	out, err := s.Svc.StartPayment(r.Context(), chi.URLParam(r, "token"), id, in.Method, in.Channel, in.SplitID, in.Email)
+	tok := chi.URLParam(r, "token")
+	if in.Tip != nil {
+		if _, err := s.Svc.SetOrderTip(r.Context(), tok, id, *in.Tip); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	out, err := s.Svc.StartPayment(r.Context(), tok, id, in.Method, in.Channel, in.SplitID, in.Email)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -677,6 +790,64 @@ func (s *Server) payStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) payVerify(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("reference"))
+	if ref == "" {
+		ref = strings.TrimSpace(r.URL.Query().Get("trxref"))
+	}
+	if ref == "" && r.Method == http.MethodPost {
+		var in struct {
+			Reference string `json:"reference"`
+		}
+		_ = readJSON(r, &in)
+		ref = strings.TrimSpace(in.Reference)
+	}
+	out, err := s.Svc.VerifyPayment(r.Context(), ref)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) getPayouts(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.PayoutStatus(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) listPayoutBanks(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.ListPayoutBanks(r.Context(), s.actor(r), r.URL.Query().Get("country"), r.URL.Query().Get("type"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) resolvePayoutAccount(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		BankCode      string `json:"bankCode"`
+		AccountNumber string `json:"accountNumber"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that. Check the account details and try again."})
+		return
+	}
+	out, err := s.Svc.ResolvePayoutAccount(r.Context(), s.actor(r), in.BankCode, in.AccountNumber)
+	s.ok(w, out, err)
+}
+
+func (s *Server) savePayoutAccount(w http.ResponseWriter, r *http.Request) {
+	var in service.PayoutInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that. Check the payout details and try again."})
+		return
+	}
+	out, err := s.Svc.SavePayoutAccount(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) removePayoutAccount(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.RemovePayoutAccount(r.Context(), s.actor(r))
+	s.ok(w, out, err)
 }
 
 func (s *Server) listOrders(w http.ResponseWriter, r *http.Request) {
@@ -1285,6 +1456,78 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var in model.Restaurant
 	_ = readJSON(r, &in)
 	out, err := s.Svc.UpdateSettings(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) getBilling(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.GetBilling(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) switchTrialPlan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Plan     string `json:"plan"`
+		Interval string `json:"interval"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that plan selection."})
+		return
+	}
+	out, err := s.Svc.SwitchTrialPlan(r.Context(), s.actor(r), in.Plan, in.Interval)
+	s.ok(w, out, err)
+}
+
+func (s *Server) startBillingCheckout(w http.ResponseWriter, r *http.Request) {
+	var in service.BillingCheckoutInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that billing request."})
+		return
+	}
+	out, err := s.Svc.StartSubscriptionCheckout(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) startExtraBranchesCheckout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		AddBranches int    `json:"addBranches"`
+		Channel     string `json:"channel"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that extra-branch request."})
+		return
+	}
+	out, err := s.Svc.StartExtraBranchesCheckout(r.Context(), s.actor(r), in.AddBranches, in.Channel)
+	s.ok(w, out, err)
+}
+
+func (s *Server) startMessagePackCheckout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PackID  string `json:"packId"`
+		Channel string `json:"channel"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that message pack request."})
+		return
+	}
+	out, err := s.Svc.StartMessagePackCheckout(r.Context(), s.actor(r), in.PackID, in.Channel)
+	s.ok(w, out, err)
+}
+
+func (s *Server) messagesSummary(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.MessagingSummary(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) verifyBillingPayment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reference string `json:"reference"`
+		Mock      bool   `json:"mock"`
+	}
+	_ = readJSON(r, &in)
+	if in.Reference == "" {
+		in.Reference = r.URL.Query().Get("reference")
+	}
+	out, err := s.Svc.VerifyBillingPayment(r.Context(), s.actor(r), in.Reference, in.Mock)
 	s.ok(w, out, err)
 }
 

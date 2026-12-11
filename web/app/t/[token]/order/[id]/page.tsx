@@ -3,11 +3,13 @@
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useGuest } from "@/components/guest/GuestFrame";
+import { computeTipCents, type TipChoice, TipSelector } from "@/components/guest/TipSelector";
 import {
   Alert,
   Badge,
   Button,
   Checkbox,
+  ChipGroup,
   Field,
   Input,
   LinkButton,
@@ -31,6 +33,7 @@ type OrderView = {
     couponLabel?: string;
     serviceCharge: number;
     tax: number;
+    tip?: number;
     total: number;
     lines: {
       id: string;
@@ -46,7 +49,7 @@ type OrderView = {
 
 export default function OrderPage() {
   const { token, id } = useParams<{ token: string; id: string }>();
-  const { data } = useGuest();
+  const { data, reload } = useGuest();
   const toast = useToast();
   const [view, setView] = useState<OrderView | null>(null);
   const [err, setErr] = useState("");
@@ -60,6 +63,9 @@ export default function OrderPage() {
   const [stars, setStars] = useState(0);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const [payChannel, setPayChannel] = useState<"any" | "mobile_money" | "card">("any");
+  const [tipChoice, setTipChoice] = useState<TipChoice | null>(null);
+  const [customTip, setCustomTip] = useState("");
   const [confirmCounterOpen, setConfirmCounterOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; googleReviewUrl?: string } | null>(
     null
@@ -81,21 +87,32 @@ export default function OrderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  async function pay(method: string, splitId = "") {
+  async function pay(method: string, splitId = "", tipOverride?: number) {
     setErr("");
     setBusy(splitId || (method === "pay_later" ? "later" : "pay"));
     try {
+      const payload: Record<string, unknown> = {
+        method,
+        channel: payChannel === "any" ? "" : payChannel,
+        splitId,
+        email: data?.guest?.email || "",
+      };
+      if (typeof tipOverride === "number") {
+        payload.tip = tipOverride;
+      }
       const res = await api<{ authorizationUrl?: string; order: { paymentStatus: string } }>(
         `/api/t/${token}/orders/${id}/pay`,
         {
           method: "POST",
-          body: JSON.stringify({ method, channel: "card", splitId }),
+          body: JSON.stringify(payload),
         }
       );
       if (res.authorizationUrl) {
         const url = new URL(res.authorizationUrl);
-        url.searchParams.set("token", token);
-        url.searchParams.set("order", id);
+        if (url.pathname === "/pay/mock") {
+          url.searchParams.set("token", token);
+          url.searchParams.set("order", id);
+        }
         window.location.href = url.toString();
         return;
       }
@@ -154,6 +171,7 @@ export default function OrderPage() {
         }
       );
       saveGuest(token, res.token, res.guest?.name || name);
+      await reload();
       setClaimed("You're in. Your coupon is saved for your next visit.");
     } catch (e) {
       setErr(
@@ -161,6 +179,42 @@ export default function OrderPage() {
           ? e.message
           : "That code doesn't match. Check it and try again, or ask for a new one."
       );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveGuestDetails(e: React.FormEvent) {
+    e.preventDefault();
+    setErr("");
+    if (!phone.trim() && !email.trim()) {
+      setErr("Add a phone number or email address to save your details.");
+      return;
+    }
+    setBusy("save_guest");
+    try {
+      const res = await api<{ token: string; guest?: { name: string } }>(
+        `/api/t/${token}/register`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: name.trim(),
+            phone: phone.trim(),
+            email: email.trim(),
+            consent,
+            orderId: id,
+          }),
+        }
+      );
+      saveGuest(token, res.token, res.guest?.name || name.trim());
+      await reload();
+      setClaimed(
+        email.trim() && paid
+          ? "Saved! We've linked this order and emailed your receipt."
+          : "Saved! We'll recognise you on your next visit."
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "That didn't go through. Please try again.");
     } finally {
       setBusy("");
     }
@@ -200,6 +254,13 @@ export default function OrderPage() {
   const awaiting = o.status === "awaiting_payment";
   const paid = o.paymentStatus === "paid";
   const later = o.paymentStatus === "pay_later";
+  const hasPaidSplit = o.splits?.some((s) => s.status === "paid") ?? false;
+  const canAdjustTip = !paid && !later && !hasPaidSplit;
+  const serverTip = o.tip || 0;
+  const activeTip =
+    tipChoice !== null ? computeTipCents(o.subtotal, tipChoice, customTip) : serverTip;
+  const baseTotal = Math.max(0, o.subtotal - o.discount) + o.serviceCharge + o.tax;
+  const displayTotal = canAdjustTip ? baseTotal + activeTip : o.total;
   const known = !!loadGuest(token)?.token || !!data?.guest;
   return (
     <div>
@@ -279,10 +340,11 @@ export default function OrderPage() {
           )}
           <Row k="Service charge" v={money(o.serviceCharge, cur)} />
           <Row k="Tax" v={money(o.tax, cur)} />
+          {activeTip > 0 && <Row k="Tip" v={money(activeTip, cur)} />}
         </div>
         <div className="guest-total mt-3">
           <span>Total</span>
-          <span className="money">{money(o.total, cur)}</span>
+          <span className="money">{money(displayTotal, cur)}</span>
         </div>
       </section>
 
@@ -294,8 +356,45 @@ export default function OrderPage() {
 
       {!paid && !later && (
         <div className="mt-6 grid gap-3">
-          <Button size="lg" block loading={busy === "pay"} onClick={() => pay("paystack")}>
-            Continue to payment · {money(o.total, cur)}
+          {canAdjustTip ? (
+            <TipSelector
+              subtotal={o.subtotal}
+              currency={cur}
+              choice={tipChoice ?? (serverTip > 0 ? "custom" : "none")}
+              customMajor={
+                tipChoice === null && serverTip > 0 ? (serverTip / 100).toFixed(2) : customTip
+              }
+              onChoiceChange={(next) => {
+                setTipChoice(next);
+                if (next === "custom" && !customTip && serverTip > 0) {
+                  setCustomTip((serverTip / 100).toFixed(2));
+                }
+              }}
+              onCustomChange={(val) => {
+                setTipChoice("custom");
+                setCustomTip(val);
+              }}
+            />
+          ) : null}
+          <ChipGroup
+            label="Payment channel"
+            value={payChannel}
+            onChange={setPayChannel}
+            options={[
+              { value: "any", label: "Card or MoMo" },
+              { value: "mobile_money", label: "Mobile Money" },
+              { value: "card", label: "Card" },
+            ]}
+          />
+          <Button
+            size="lg"
+            block
+            loading={busy === "pay"}
+            onClick={() =>
+              pay("paystack", "", canAdjustTip && activeTip !== serverTip ? activeTip : undefined)
+            }
+          >
+            Continue to payment · {money(displayTotal, cur)}
           </Button>
           <Button
             size="lg"
@@ -323,7 +422,7 @@ export default function OrderPage() {
               <div className="flex items-center justify-between border-y border-[var(--guest-line,rgba(11,31,51,0.08))] py-3 text-[15px] font-semibold">
                 <span>Pay at the counter</span>
                 <span className="money font-heading text-[18px] font-bold">
-                  {money(o.total, cur)}
+                  {money(displayTotal, cur)}
                 </span>
               </div>
               <div className="grid gap-2">
@@ -332,7 +431,13 @@ export default function OrderPage() {
                   block
                   loading={busy === "later"}
                   loadingText="Confirming order…"
-                  onClick={() => pay("pay_later")}
+                  onClick={() =>
+                    pay(
+                      "pay_later",
+                      "",
+                      canAdjustTip && activeTip !== serverTip ? activeTip : undefined
+                    )
+                  }
                 >
                   Confirm order
                 </Button>
@@ -483,6 +588,59 @@ export default function OrderPage() {
           >
             No thanks, maybe next time
           </button>
+        </form>
+      )}
+      {(paid || later) && !known && !claimed && !(paid && view.receipt?.couponCode) && (
+        <form onSubmit={saveGuestDetails} className="u-surface mt-8 grid gap-4 p-5" noValidate>
+          <div>
+            <p className="label text-scan">Save your details</p>
+            <h2 className="mt-1.5 font-heading text-[22px] font-bold leading-tight tracking-tight">
+              {paid ? "Want your receipt by email?" : "Save your details for next time"}
+            </h2>
+            <p className="mt-1 text-[14px] leading-5 text-slate">
+              Add your phone or email so {data?.restaurant.name || "the restaurant"} remembers you
+              and sends your digital receipts.
+            </p>
+          </div>
+          <Field label="Your name" optional>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ama Mensah"
+              autoComplete="name"
+              maxLength={80}
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Phone" optional>
+              <Input
+                type="tel"
+                inputMode="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="024 000 0000"
+                autoComplete="tel"
+              />
+            </Field>
+            <Field label="Email" optional>
+              <Input
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="ama@example.com"
+                autoComplete="email"
+              />
+            </Field>
+          </div>
+          <Checkbox
+            checked={consent}
+            onChange={setConsent}
+            label={`Yes, ${data?.restaurant.name || "the restaurant"} can send me offers and updates. Unsubscribe any time.`}
+          />
+          <Button type="submit" variant="dark" size="lg" block loading={busy === "save_guest"}>
+            {paid && email.trim() ? "Email my receipt & save" : "Save my details"}
+          </Button>
         </form>
       )}
       {claimed ? (

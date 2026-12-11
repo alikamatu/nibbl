@@ -5,11 +5,9 @@ import (
 	"context"
 	"io"
 
-	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/pdf"
 	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -58,42 +56,5 @@ func (s *Service) receiptLogo(ctx context.Context, rec model.Receipt) []byte {
 }
 
 func (s *Service) deliver(ctx context.Context, msg model.Message) error {
-	if msg.ID.IsZero() {
-		msg.ID = primitive.NewObjectID()
-	}
-	if msg.CreatedAt.IsZero() {
-		msg.CreatedAt = s.now()
-	}
-	if msg.Status == "skipped" {
-		_, err := s.c("messages").InsertOne(ctx, msg)
-		return err
-	}
-	// Safety net: any email routed through deliver still renders as a branded HTML email.
-	if msg.Channel == "email" {
-		rest, _ := s.restaurant(ctx, msg.RestaurantID)
-		name := rest.Name
-		if name == "" {
-			name = "Nibbl"
-		}
-		m := s.brand().CampaignNewsletter(messaging.Person{Email: msg.To}, name, name, msg.Body, "", "", "")
-		if msg.Kind != "" {
-			m.Kind = msg.Kind
-		}
-		return s.sendGuestEmail(ctx, rest, msg.GuestProfileID, msg.CampaignID, msg.To, m)
-	}
-	if s.Sender == nil {
-		msg.Status = "logged"
-		msg.ProviderRef = "log"
-	} else {
-		ref, err := s.Sender.Send(ctx, msg.Channel, msg.To, msg.Body)
-		if err != nil {
-			msg.Status = "failed"
-			msg.Error = err.Error()
-		} else {
-			msg.Status = "logged"
-			msg.ProviderRef = ref
-		}
-	}
-	_, err := s.c("messages").InsertOne(ctx, msg)
-	return err
+	return s.deliverRich(ctx, msg, nil)
 }

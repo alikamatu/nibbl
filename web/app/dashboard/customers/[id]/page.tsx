@@ -12,13 +12,20 @@ type Data = {
   customer: {
     name: string;
     phone: string;
+    email: string;
     tags: string[];
     visitCount: number;
     totalSpend: number;
     favouriteName: string;
     consent: boolean;
   };
-  orders: { number: string; total: number; createdAt: string; tableLabel: string }[];
+  orders: {
+    number: string;
+    total: number;
+    createdAt: string;
+    tableLabel: string;
+    paymentStatus?: string;
+  }[];
 };
 
 const tone = (t: string) =>
@@ -100,7 +107,8 @@ export default function CustomerPage() {
         title={c.name || "Guest"}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[14px]">{c.phone}</span>
+            {c.phone ? <span className="font-mono text-[14px]">{c.phone}</span> : null}
+            {c.email ? <span className="text-[14px] text-slate">{c.email}</span> : null}
             <Badge tone={c.consent ? "green" : "neutral"} dot>
               {c.consent ? "Happy to hear from you" : "Asked not to be contacted"}
             </Badge>
@@ -175,8 +183,28 @@ export default function CustomerPage() {
             <li key={o.number} className="dash-row">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{o.tableLabel}</p>
-                <p className="text-[13px] text-slate">{when(o.createdAt)}</p>
+                <p className="text-[13px] text-slate">
+                  {[o.number, when(o.createdAt)].filter(Boolean).join(" · ")}
+                </p>
               </div>
+              {o.paymentStatus ? (
+                <Badge
+                  tone={
+                    o.paymentStatus === "paid"
+                      ? "green"
+                      : o.paymentStatus === "pay_later"
+                        ? "amber"
+                        : "neutral"
+                  }
+                  dot
+                >
+                  {o.paymentStatus === "paid"
+                    ? "Paid"
+                    : o.paymentStatus === "pay_later"
+                      ? "Counter"
+                      : "Unpaid"}
+                </Badge>
+              ) : null}
               <span className="money shrink-0 text-sm">{money(o.total, currency)}</span>
             </li>
           ))}

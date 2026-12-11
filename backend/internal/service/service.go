@@ -38,6 +38,14 @@ func (e *OpError) Error() string { return e.Msg }
 
 func E(code int, msg string) error { return &OpError{Code: code, Msg: msg} }
 
+func planLimitErr(msg string) error {
+	return &OpError{Code: 403, Msg: msg, Reason: "plan_limit"}
+}
+
+func subscriptionErr(msg string) error {
+	return &OpError{Code: 402, Msg: msg, Reason: "subscription_required"}
+}
+
 // Actor is the staff member calling a restaurant route.
 type Actor struct {
 	RestaurantID primitive.ObjectID
@@ -89,17 +97,100 @@ func (s *Service) emit(rest, table primitive.ObjectID, typ string, data any) {
 	s.Hub.Publish(rest.Hex(), table.Hex(), realtime.Event{Type: typ, Data: data})
 }
 
+func (s *Service) requireActiveSubscription(rest model.Restaurant) error {
+	now := s.now()
+	if rest.IsTrialExpired(now) {
+		return subscriptionErr("Your 30-day free trial has ended. Choose a plan in Settings → Billing to continue.")
+	}
+	if rest.IsPeriodExpired(now) {
+		return subscriptionErr("Your subscription renewal is due. Renew in Settings → Billing to continue.")
+	}
+	if rest.BillingStatus == model.BillingCancelled && (rest.CurrentPeriodEnd == nil || now.After(*rest.CurrentPeriodEnd)) {
+		return subscriptionErr("Your subscription is cancelled. Reactivate a plan in Settings → Billing to continue.")
+	}
+	return nil
+}
+
 func (s *Service) requirePlan(rest model.Restaurant, need string) error {
+	if err := s.requireActiveSubscription(rest); err != nil {
+		return err
+	}
 	if model.PlanAtLeast(rest.Plan, need) {
 		return nil
 	}
 	switch need {
 	case model.PlanGrowth:
-		return E(403, "Campaigns and tags are part of Growth.")
+		return planLimitErr("Campaigns and customer tags are included on Growth and Pro. Upgrade in Settings → Billing.")
 	case model.PlanPro:
-		return E(403, "This is part of Pro.")
+		return planLimitErr("This feature is included on Pro. Upgrade in Settings → Billing.")
 	default:
-		return E(403, "Your plan doesn't include that.")
+		return planLimitErr("Your current plan doesn't include that. Upgrade in Settings → Billing.")
+	}
+}
+
+func (s *Service) checkTableAllowance(ctx context.Context, rest model.Restaurant, adding int) error {
+	if err := s.requireActiveSubscription(rest); err != nil {
+		return err
+	}
+	spec := model.PlanSpecFor(rest.Plan)
+	n, err := s.c("tables").CountDocuments(ctx, bson.M{"restaurantId": rest.ID})
+	if err != nil {
+		return err
+	}
+	if int(n)+adding <= spec.MaxTables {
+		return nil
+	}
+	switch rest.Plan {
+	case model.PlanStarter:
+		return planLimitErr(fmt.Sprintf("Starter includes up to %d tables (you have %d). Upgrade to Growth (70 tables) or Pro (200 tables) in Settings → Billing.", spec.MaxTables, n))
+	case model.PlanGrowth:
+		return planLimitErr(fmt.Sprintf("Growth includes up to %d tables (you have %d). Upgrade to Pro (200 tables) in Settings → Billing.", spec.MaxTables, n))
+	default:
+		return planLimitErr(fmt.Sprintf("Pro includes up to %d tables (you have %d).", spec.MaxTables, n))
+	}
+}
+
+func (s *Service) checkStaffAllowance(ctx context.Context, rest model.Restaurant, adding int) error {
+	if err := s.requireActiveSubscription(rest); err != nil {
+		return err
+	}
+	spec := model.PlanSpecFor(rest.Plan)
+	n, err := s.c("staff").CountDocuments(ctx, bson.M{"restaurantId": rest.ID, "active": true})
+	if err != nil {
+		return err
+	}
+	if int(n)+adding <= spec.MaxStaff {
+		return nil
+	}
+	switch rest.Plan {
+	case model.PlanStarter:
+		return planLimitErr(fmt.Sprintf("Starter includes up to %d active staff logins. Upgrade to Growth (15 staff) or Pro (50 staff) in Settings → Billing.", spec.MaxStaff))
+	case model.PlanGrowth:
+		return planLimitErr(fmt.Sprintf("Growth includes up to %d active staff logins. Upgrade to Pro (50 staff) in Settings → Billing.", spec.MaxStaff))
+	default:
+		return planLimitErr(fmt.Sprintf("Pro includes up to %d active staff logins.", spec.MaxStaff))
+	}
+}
+
+func (s *Service) checkBranchAllowance(ctx context.Context, rest model.Restaurant, adding int) error {
+	if err := s.requireActiveSubscription(rest); err != nil {
+		return err
+	}
+	allowed := rest.AllowedBranches()
+	n, err := s.c("branches").CountDocuments(ctx, bson.M{"restaurantId": rest.ID})
+	if err != nil {
+		return err
+	}
+	if int(n)+adding <= allowed {
+		return nil
+	}
+	switch rest.Plan {
+	case model.PlanStarter:
+		return planLimitErr("Starter includes 1 branch. Upgrade to Growth (3 branches) or Pro (15 branches) in Settings → Billing.")
+	case model.PlanGrowth:
+		return planLimitErr(fmt.Sprintf("Your Growth plan currently covers %d branches. Add an extra branch (+GH₵ 99/month) or upgrade to Pro (15 branches) in Settings → Billing.", allowed))
+	default:
+		return planLimitErr(fmt.Sprintf("Your Pro plan currently covers %d branches. Add an extra branch (+GH₵ 99/month) in Settings → Billing.", allowed))
 	}
 }
 

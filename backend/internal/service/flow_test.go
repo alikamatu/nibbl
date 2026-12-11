@@ -290,7 +290,7 @@ func TestWebhookSignatureIdempotent(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"event": "charge.success",
 		"data": map[string]any{
-			"id": 42, "reference": started.Reference, "amount": payment.Amount + payment.PlatformFee,
+			"id": 42, "reference": started.Reference, "amount": payment.Amount,
 			"status": "success", "channel": "card",
 		},
 	})
@@ -659,5 +659,45 @@ func TestStaffLoginRoundTrip(t *testing.T) {
 	}
 	if _, err := s.Login(context.Background(), "owner@olive.test", "wrong-pass"); err == nil {
 		t.Fatal("bad password accepted")
+	}
+}
+
+func TestRegisterGuestLinksOrderAndEmailsReceipt(t *testing.T) {
+	s := newSvc(t)
+	w := s.boot(t, model.PlanPro)
+	ctx := context.Background()
+
+	// Guest places & pays anonymously (no guestProfileId stored on order).
+	if _, err := s.AddLine(ctx, w.table.Token, w.item.ID, 1, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	order, err := s.PlaceOrder(ctx, w.table.Token, "", primitive.NilObjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.MarkCounterPaid(ctx, w.owner(), order.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register afterwards with email & orderId -> must link order, backfill stats, and log receipt email.
+	reg, err := s.RegisterGuest(ctx, w.table.Token, RegisterInput{
+		Name: "Kofi Mensah", Phone: "024 555 0199", Email: "kofi@example.com", Consent: true, OrderID: order.ID,
+	})
+	if err != nil || !reg.Known || reg.Guest == nil {
+		t.Fatalf("register failed: %+v %v", reg, err)
+	}
+	if reg.Guest.VisitCount != 1 {
+		t.Fatalf("expected visitCount=1 after linking paid order, got %d", reg.Guest.VisitCount)
+	}
+	customers, err := s.ListCustomers(ctx, w.owner(), "kofi", "")
+	if err != nil || len(customers) != 1 {
+		t.Fatalf("expected 1 customer in CRM, got %d %v", len(customers), err)
+	}
+	if customers[0].TotalSpend != order.Total || customers[0].Email != "kofi@example.com" {
+		t.Fatalf("customer stats wrong: spend=%d want=%d email=%q", customers[0].TotalSpend, order.Total, customers[0].Email)
+	}
+	recEmails, _ := s.c("messages").CountDocuments(ctx, bson.M{"restaurantId": w.rest.ID, "kind": "guest_receipt", "to": "kofi@example.com"})
+	if recEmails != 1 {
+		t.Fatalf("expected 1 guest_receipt email logged, got %d", recEmails)
 	}
 }

@@ -31,7 +31,8 @@ function MockPay() {
   const reference = q.get("reference") || "";
   const token = q.get("token") || "";
   const orderId = q.get("order") || "";
-  const [channel, setChannel] = useState<"card" | "mobile_money">("card");
+  const initialChannel = q.get("channel") === "mobile_money" ? "mobile_money" : "card";
+  const [channel, setChannel] = useState<"card" | "mobile_money">(initialChannel);
   const [summary, setSummary] = useState<OrderSummary["order"] | null>(null);
   const [meta, setMeta] = useState<MenuMeta | null>(null);
   const [err, setErr] = useState("");

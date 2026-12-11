@@ -28,6 +28,8 @@ type Analytics struct {
 	To                   time.Time  `json:"to"`
 	OrderCount           int        `json:"orderCount"`
 	Revenue              int64      `json:"revenue"`
+	TipTotal             int64      `json:"tipTotal"`
+	TippedOrders         int        `json:"tippedOrders"`
 	AverageOrderValue    float64    `json:"averageOrderValue"`
 	ReturnRate           float64    `json:"returnRate"`
 	ReturningGuests      int        `json:"returningGuests"`
@@ -96,6 +98,10 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 	for _, o := range orders {
 		out.OrderCount++
 		revenue += o.Total
+		if o.Tip > 0 {
+			out.TipTotal += o.Tip
+			out.TippedOrders++
+		}
 		out.PeakHours[o.CreatedAt.In(loc).Hour()].Orders++
 		if !o.GuestProfileID.IsZero() {
 			visits[o.GuestProfileID]++
@@ -183,6 +189,7 @@ type Statement struct {
 	Discount int64
 	Service  int64
 	Tax      int64
+	Tip      int64
 	Total    int64
 }
 
@@ -215,12 +222,13 @@ func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time
 		recs = append(recs, r)
 		st.Rows = append(st.Rows, pdf.StatementRow{
 			Number: r.Number, When: r.CreatedAt.UTC().Format("02 Jan 15:04"),
-			Table: r.TableLabel, Method: r.PaymentMethod, Discount: r.Discount, Total: r.Total,
+			Table: r.TableLabel, Method: r.PaymentMethod, Discount: r.Discount, Tip: r.Tip, Total: r.Total,
 		})
 		st.Subtotal += r.Subtotal
 		st.Discount += r.Discount
 		st.Service += r.ServiceCharge
 		st.Tax += r.Tax
+		st.Tip += r.Tip
 		st.Total += r.Total
 	}
 	if st.Rows == nil {
@@ -241,7 +249,7 @@ func (s *Service) StatementPDF(ctx context.Context, actor Actor, from, to time.T
 	if err != nil {
 		return nil, err
 	}
-	return pdf.RenderStatement(s.Cfg.FontDir, rest.Name, from.UTC().Format("02 Jan 2006"), to.UTC().Format("02 Jan 2006"), rest.Currency, st.Rows, pdf.StatementRow{Discount: st.Discount, Total: st.Total})
+	return pdf.RenderStatement(s.Cfg.FontDir, rest.Name, from.UTC().Format("02 Jan 2006"), to.UTC().Format("02 Jan 2006"), rest.Currency, st.Rows, pdf.StatementRow{Discount: st.Discount, Tip: st.Tip, Total: st.Total})
 }
 
 func (s *Service) StatementCSV(ctx context.Context, actor Actor, from, to time.Time) (string, error) {
@@ -253,10 +261,10 @@ func (s *Service) StatementCSV(ctx context.Context, actor Actor, from, to time.T
 	if err != nil {
 		return "", err
 	}
-	b := "receipt,when,table,method,discount,total\n"
+	b := "receipt,when,table,method,discount,tip,total\n"
 	for _, row := range st.Rows {
-		b += row.Number + "," + row.When + "," + row.Table + "," + row.Method + "," + money.Format(row.Discount, rest.Currency) + "," + money.Format(row.Total, rest.Currency) + "\n"
+		b += row.Number + "," + row.When + "," + row.Table + "," + row.Method + "," + money.Format(row.Discount, rest.Currency) + "," + money.Format(row.Tip, rest.Currency) + "," + money.Format(row.Total, rest.Currency) + "\n"
 	}
-	b += ",,,,," + money.Format(st.Total, rest.Currency) + "\n"
+	b += ",,,,," + money.Format(st.Tip, rest.Currency) + "," + money.Format(st.Total, rest.Currency) + "\n"
 	return b, nil
 }

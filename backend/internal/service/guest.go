@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nibbl-menu/nibbl/internal/auth"
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
@@ -163,12 +165,20 @@ func (s *Service) RequestOTP(ctx context.Context, token, phone, email string) (O
 		return OTPResult{}, err
 	}
 	if channel == "email" {
+		_, _ = s.consumeMessageAllowance(ctx, &tc.Restaurant, 1, false)
 		_ = s.sendGuestEmail(ctx, tc.Restaurant, primitive.NilObjectID, primitive.NilObjectID, dest, s.brand().GuestOTP(tc.Restaurant.Name, code))
 	} else {
+		_, _ = s.consumeMessageAllowance(ctx, &tc.Restaurant, 1, false)
 		body := "Your " + tc.Restaurant.Name + " code is " + code + ". It expires in 10 minutes."
-		_ = s.deliver(ctx, model.Message{
-			RestaurantID: tc.Restaurant.ID, Channel: channel, To: dest, Body: body, Kind: "otp",
-		})
+		tpl := &messaging.Template{
+			Name:       s.Cfg.WhatsAppTplOTP,
+			Language:   s.Cfg.WhatsAppTemplateLang,
+			Parameters: []string{code},
+			ButtonCode: code,
+		}
+		_ = s.deliverRich(ctx, model.Message{
+			RestaurantID: tc.Restaurant.ID, Channel: s.preferredPhoneChannel(), To: dest, Body: body, Kind: "otp",
+		}, tpl)
 	}
 	out := OTPResult{Sent: true}
 	if s.Cfg.DevReturnOTP {
@@ -184,6 +194,172 @@ type VerifyInput struct {
 	Name    string
 	Consent bool
 	OrderID primitive.ObjectID
+}
+
+type RegisterInput struct {
+	Name    string
+	Phone   string
+	Email   string
+	Consent bool
+	OrderID primitive.ObjectID
+}
+
+// upsertGuestProfile finds an existing guest for this restaurant by phone or
+// email, or creates one. Returns an error if neither phone nor email is valid.
+func (s *Service) upsertGuestProfile(ctx context.Context, restID primitive.ObjectID, name, rawPhone, rawEmail string, consent bool) (model.GuestProfile, error) {
+	phone := NormPhone(rawPhone)
+	email := NormEmail(rawEmail)
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) > 80 {
+		name = string([]rune(name)[:80])
+	}
+	if phone == "" && email == "" {
+		return model.GuestProfile{}, E(400, "Add a phone number or email address.")
+	}
+	now := s.now()
+	var profile model.GuestProfile
+	var found bool
+	if phone != "" {
+		err := s.c("guest_profiles").FindOne(ctx, bson.M{"restaurantId": restID, "phone": phone}).Decode(&profile)
+		if err == nil {
+			found = true
+		} else if !errors.Is(err, mongo.ErrNoDocuments) {
+			return model.GuestProfile{}, err
+		}
+	}
+	if !found && email != "" {
+		err := s.c("guest_profiles").FindOne(ctx, bson.M{"restaurantId": restID, "email": email}).Decode(&profile)
+		if err == nil {
+			found = true
+		} else if !errors.Is(err, mongo.ErrNoDocuments) {
+			return model.GuestProfile{}, err
+		}
+	}
+	if !found {
+		profile = model.GuestProfile{
+			ID: primitive.NewObjectID(), RestaurantID: restID, Name: name,
+			Phone: phone, Email: email, Consent: consent, UnsubToken: auth.RandomHex(16),
+			Tags: []string{"new"}, CreatedAt: now,
+		}
+		if consent {
+			profile.ConsentAt = &now
+		}
+		if _, err := s.c("guest_profiles").InsertOne(ctx, profile); err != nil {
+			return model.GuestProfile{}, err
+		}
+		return profile, nil
+	}
+	set := bson.M{}
+	if name != "" && name != profile.Name {
+		set["name"] = name
+		profile.Name = name
+	}
+	if phone != "" && profile.Phone == "" {
+		set["phone"] = phone
+		profile.Phone = phone
+	}
+	if email != "" && profile.Email == "" {
+		set["email"] = email
+		profile.Email = email
+	}
+	if consent != profile.Consent {
+		set["consent"] = consent
+		profile.Consent = consent
+		if consent {
+			set["consentAt"] = now
+			profile.ConsentAt = &now
+		}
+	}
+	if profile.UnsubToken == "" {
+		profile.UnsubToken = auth.RandomHex(16)
+		set["unsubToken"] = profile.UnsubToken
+	}
+	if len(set) > 0 {
+		if _, err := s.c("guest_profiles").UpdateByID(ctx, profile.ID, bson.M{"$set": set}); err != nil {
+			return model.GuestProfile{}, err
+		}
+	}
+	return profile, nil
+}
+
+// linkGuestToOrder attaches an unlinked order (and its receipt/coupon) to
+// profile. If the order was already paid before the guest registered, it also
+// updates visitCount, totalSpend, lastVisit, favouriteName, and sends their
+// branded digital receipt email when an email is on file.
+func (s *Service) linkGuestToOrder(ctx context.Context, rest model.Restaurant, profile *model.GuestProfile, orderID primitive.ObjectID, attachCoupon bool) {
+	if orderID.IsZero() {
+		return
+	}
+	// Match both absent guestProfileId (omitempty) and zero ObjectID.
+	unlinked := bson.M{"$in": []any{primitive.NilObjectID, nil}}
+	res, err := s.c("orders").UpdateOne(ctx,
+		bson.M{"_id": orderID, "restaurantId": rest.ID, "guestProfileId": unlinked},
+		bson.M{"$set": bson.M{"guestProfileId": profile.ID, "guestName": profile.Name}},
+	)
+	newlyLinked := err == nil && res.ModifiedCount > 0
+
+	var order model.Order
+	if err := s.c("orders").FindOne(ctx, bson.M{"_id": orderID, "restaurantId": rest.ID}).Decode(&order); err != nil {
+		return
+	}
+	order.Normalize()
+
+	if newlyLinked && order.PaymentStatus == model.PayPaid && len(order.Lines) > 0 {
+		paidAt := order.UpdatedAt
+		if order.PaidAt != nil {
+			paidAt = *order.PaidAt
+		}
+		if paidAt.IsZero() {
+			paidAt = s.now()
+		}
+		_ = s.bumpGuest(ctx, profile, order, paidAt)
+	}
+
+	var rec model.Receipt
+	if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": orderID, "restaurantId": rest.ID}).Decode(&rec); err == nil {
+		recSet := bson.M{}
+		if rec.GuestProfileID.IsZero() {
+			recSet["guestProfileId"] = profile.ID
+			rec.GuestProfileID = profile.ID
+		}
+		if profile.Name != "" && rec.GuestName == "" {
+			recSet["guestName"] = profile.Name
+			rec.GuestName = profile.Name
+		}
+		if len(recSet) > 0 {
+			_, _ = s.c("receipts").UpdateByID(ctx, rec.ID, bson.M{"$set": recSet})
+		}
+		if attachCoupon && rec.CouponCode != "" {
+			_, _ = s.c("coupon_codes").UpdateOne(ctx, bson.M{
+				"code": rec.CouponCode, "restaurantId": rest.ID, "guestProfileId": unlinked,
+			}, bson.M{"$set": bson.M{"guestProfileId": profile.ID}})
+		}
+		if newlyLinked && order.PaymentStatus == model.PayPaid {
+			s.emailGuestReceipt(ctx, rest, *profile, rec)
+		}
+	}
+}
+
+// RegisterGuest creates or updates a guest profile from the menu, checkout, or
+// post-order screen without requiring a coupon, and returns a signed token.
+func (s *Service) RegisterGuest(ctx context.Context, token string, in RegisterInput) (RecogniseResult, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return RecogniseResult{}, err
+	}
+	profile, err := s.upsertGuestProfile(ctx, tc.Restaurant.ID, in.Name, in.Phone, in.Email, in.Consent)
+	if err != nil {
+		return RecogniseResult{}, err
+	}
+	if !in.OrderID.IsZero() {
+		s.linkGuestToOrder(ctx, tc.Restaurant, &profile, in.OrderID, false)
+	}
+	signed, err := s.signGuest(profile)
+	if err != nil {
+		return RecogniseResult{}, err
+	}
+	view, err := s.guestView(ctx, tc.Restaurant, profile, signed)
+	return RecogniseResult{Known: true, Token: signed, Guest: view}, err
 }
 
 func (s *Service) VerifyOTP(ctx context.Context, token string, in VerifyInput) (RecogniseResult, error) {
@@ -216,73 +392,11 @@ func (s *Service) VerifyOTP(ctx context.Context, token string, in VerifyInput) (
 		_, _ = s.c("otp_codes").UpdateByID(ctx, otp.ID, bson.M{"$inc": bson.M{"attempts": 1}})
 		return RecogniseResult{}, E(400, "That code doesn't match. Check it and try again, or ask for a new one.")
 	}
-	now := s.now()
-	var profile model.GuestProfile
-	filter := bson.M{"restaurantId": tc.Restaurant.ID}
-	if phone != "" {
-		filter["phone"] = phone
-	} else {
-		filter["email"] = email
-	}
-	err = s.c("guest_profiles").FindOne(ctx, filter).Decode(&profile)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		profile = model.GuestProfile{
-			ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, Name: in.Name,
-			Phone: phone, Email: email, Consent: in.Consent, UnsubToken: auth.RandomHex(16),
-			Tags: []string{"new"}, CreatedAt: now,
-		}
-		if in.Consent {
-			profile.ConsentAt = &now
-		}
-		if _, err := s.c("guest_profiles").InsertOne(ctx, profile); err != nil {
-			return RecogniseResult{}, err
-		}
-	} else if err != nil {
+	profile, err := s.upsertGuestProfile(ctx, tc.Restaurant.ID, in.Name, phone, email, in.Consent)
+	if err != nil {
 		return RecogniseResult{}, err
-	} else {
-		set := bson.M{"consent": in.Consent}
-		if in.Name != "" {
-			set["name"] = in.Name
-			profile.Name = in.Name
-		}
-		if phone != "" {
-			set["phone"] = phone
-			profile.Phone = phone
-		}
-		if email != "" {
-			set["email"] = email
-			profile.Email = email
-		}
-		if in.Consent {
-			set["consentAt"] = now
-			profile.Consent = true
-			profile.ConsentAt = &now
-		}
-		if profile.UnsubToken == "" {
-			profile.UnsubToken = auth.RandomHex(16)
-			set["unsubToken"] = profile.UnsubToken
-		}
-		_, _ = s.c("guest_profiles").UpdateByID(ctx, profile.ID, bson.M{"$set": set})
 	}
-	if !in.OrderID.IsZero() {
-		_, _ = s.c("coupon_codes").UpdateMany(ctx, bson.M{
-			"restaurantId":   tc.Restaurant.ID,
-			"guestProfileId": primitive.NilObjectID,
-			"status":         model.CouponIssued,
-		}, bson.M{"$set": bson.M{}})
-		// Attach the coupon created for this order's receipt, if it has no guest yet.
-		var rec model.Receipt
-		if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": in.OrderID, "restaurantId": tc.Restaurant.ID}).Decode(&rec); err == nil && rec.CouponCode != "" {
-			_, _ = s.c("coupon_codes").UpdateOne(ctx, bson.M{
-				"code": rec.CouponCode, "restaurantId": tc.Restaurant.ID, "guestProfileId": bson.M{"$in": []any{primitive.NilObjectID, nil}},
-			}, bson.M{"$set": bson.M{"guestProfileId": profile.ID}})
-			if profile.Name != "" {
-				_, _ = s.c("receipts").UpdateByID(ctx, rec.ID, bson.M{"$set": bson.M{"guestName": profile.Name, "guestProfileId": profile.ID}})
-			}
-		}
-		_, _ = s.c("orders").UpdateOne(ctx, bson.M{"_id": in.OrderID, "restaurantId": tc.Restaurant.ID, "guestProfileId": primitive.NilObjectID},
-			bson.M{"$set": bson.M{"guestProfileId": profile.ID, "guestName": profile.Name}})
-	}
+	s.linkGuestToOrder(ctx, tc.Restaurant, &profile, in.OrderID, true)
 	signed, err := s.signGuest(profile)
 	if err != nil {
 		return RecogniseResult{}, err

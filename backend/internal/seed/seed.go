@@ -41,7 +41,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 	}
 	cols := []string{
 		"restaurants", "branches", "staff", "tables", "categories", "items", "carts",
-		"orders", "payments", "receipts", "coupons", "coupon_codes", "guest_profiles",
+		"orders", "payments", "billing_payments", "receipts", "coupons", "coupon_codes", "guest_profiles",
 		"waiter_calls", "feedback", "campaigns", "messages", "jobs", "counters", "webhook_events", "otp_codes",
 	}
 	for _, name := range cols {
@@ -66,7 +66,8 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 			{Weekday: 3, StartMin: 14 * 60, EndMin: 17 * 60},
 			{Weekday: 4, StartMin: 14 * 60, EndMin: 17 * 60},
 		},
-		WelcomeQuiet: true, ReceiptQR: true, MessageCredits: 180, OnlineFeeBps: 0,
+		WelcomeQuiet: true, ReceiptQR: true, MessageCredits: 4000, OnlineFeeBps: 75,
+		BillingStatus: model.BillingActive, BillingInterval: model.IntervalMonthly,
 		WelcomePercent: 15, WelcomeMinSpend: 1000, WelcomeDays: 30,
 		StreakPercent: 25, StreakVisits: 3, CreatedAt: now.Add(-90 * 24 * time.Hour),
 		Description:  "Ghanaian kitchen and bar",

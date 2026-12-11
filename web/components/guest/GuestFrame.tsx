@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 import { Mark } from "@/components/home/Visuals";
-import { Alert, Button, Input, Sheet, useToast } from "@/components/ui";
+import { Alert, Button, Checkbox, Field, Input, Sheet, useToast } from "@/components/ui";
 import { IconBell, IconCheck, IconChevronRight, IconPlus } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
 import { buildGuestThemeVars, resolveBrandTheme, type BrandSurface } from "@/lib/brandTheme";
@@ -91,6 +91,8 @@ export type MenuData = {
   guest?: {
     id: string;
     name: string;
+    phone?: string;
+    email?: string;
     streak: number;
     streakGoal: number;
     streakUnlocked: boolean;
@@ -341,6 +343,10 @@ function CallButton({ token }: { token: string }) {
 export function Welcome() {
   const { data, token, reload } = useGuest();
   const [phone, setPhone] = useState("");
+  const [regOpen, setRegOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [consent, setConsent] = useState(true);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   if (!data) return null;
@@ -357,12 +363,39 @@ export function Welcome() {
       );
       if (res.known && res.token) {
         saveGuest(token, res.token, res.guest?.name || "");
+        setRegOpen(false);
         await reload();
       } else {
-        setNote("We don't know that number yet. Claim a coupon after you pay and we will.");
+        setRegOpen(true);
+        setNote("");
       }
     } catch {
       setNote("That didn't go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function register(e: React.FormEvent) {
+    e.preventDefault();
+    if (!phone.trim() && !email.trim()) {
+      setNote("Add a phone number or email address.");
+      return;
+    }
+    setBusy(true);
+    setNote("");
+    try {
+      const res = await api<{ token: string; guest?: { name: string } }>(
+        `/api/t/${token}/register`,
+        {
+          method: "POST",
+          body: JSON.stringify({ name: name.trim(), phone, email, consent }),
+        }
+      );
+      saveGuest(token, res.token, res.guest?.name || name.trim());
+      setRegOpen(false);
+      await reload();
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "That didn't go through. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -437,6 +470,56 @@ export function Welcome() {
           Find me
         </Button>
       </form>
+      {regOpen ? (
+        <form onSubmit={register} className="u-surface mt-3 grid gap-3 p-4" noValidate>
+          <div>
+            <p className="font-heading text-[16px] font-bold">New here? Save your details</p>
+            <p className="mt-0.5 text-[13px] text-slate">
+              We&apos;ll remember you on future visits and send your digital receipts.
+            </p>
+          </div>
+          <Field label="Your name">
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ama Mensah"
+              autoComplete="name"
+              maxLength={80}
+            />
+          </Field>
+          <Field label="Email for receipts" optional>
+            <Input
+              type="email"
+              inputMode="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="ama@example.com"
+              autoComplete="email"
+            />
+          </Field>
+          <Checkbox
+            checked={consent}
+            onChange={setConsent}
+            label={`Yes, ${r.name} can send me offers and updates.`}
+          />
+          <div className="flex gap-2 pt-1">
+            <Button type="submit" variant="dark" className="flex-1" loading={busy}>
+              Save &amp; continue
+            </Button>
+            <Button
+              type="button"
+              variant="soft"
+              disabled={busy}
+              onClick={() => {
+                setRegOpen(false);
+                setNote("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : null}
       {note ? (
         <p className="u-hint mt-2" role="status">
           {note}

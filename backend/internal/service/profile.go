@@ -471,6 +471,10 @@ func (s *Service) AddTablesWithOptions(ctx context.Context, actor Actor, in Bulk
 	if err := actor.Need(rbac.TablesCreate); err != nil {
 		return nil, err
 	}
+	rest, err := s.restaurant(ctx, actor.RestaurantID)
+	if err != nil {
+		return nil, err
+	}
 	seats := in.Seats
 	if seats < 1 || seats > 30 {
 		seats = 4
@@ -537,6 +541,10 @@ func (s *Service) AddTablesWithOptions(ctx context.Context, actor Actor, in Bulk
 			taken[key] = true
 			labels = append(labels, label)
 		}
+	}
+
+	if err := s.checkTableAllowance(ctx, rest, len(labels)); err != nil {
+		return nil, err
 	}
 
 	out := make([]model.Table, 0, len(labels))

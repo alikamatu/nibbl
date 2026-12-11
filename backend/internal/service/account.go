@@ -37,6 +37,8 @@ type SignupInput struct {
 	Email          string `json:"email"`
 	Password       string `json:"password"`
 	Currency       string `json:"currency"`
+	Plan           string `json:"plan"`
+	Interval       string `json:"interval"`
 	AcceptTerms    bool   `json:"acceptTerms"`
 	Newsletter     bool   `json:"newsletter"`
 }
@@ -157,6 +159,14 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	if currency == "" {
 		currency = "GHS"
 	}
+	plan := strings.ToLower(strings.TrimSpace(in.Plan))
+	if plan == "" {
+		plan = model.PlanStarter
+	}
+	interval := strings.ToLower(strings.TrimSpace(in.Interval))
+	if interval == "" {
+		interval = model.IntervalMonthly
+	}
 	switch {
 	case in.RestaurantName == "" || len(in.RestaurantName) > 80:
 		return LoginResult{}, E(400, "Add your restaurant's name.")
@@ -166,6 +176,10 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 		return LoginResult{}, E(400, "That email doesn't look right.")
 	case !currencyRe.MatchString(currency):
 		return LoginResult{}, E(400, "Use a three-letter currency code, like GHS.")
+	case !model.ValidPlan(plan):
+		return LoginResult{}, E(400, "Choose Starter, Growth, or Pro.")
+	case !model.ValidInterval(interval):
+		return LoginResult{}, E(400, "Choose monthly or yearly billing.")
 	case !in.AcceptTerms:
 		return LoginResult{}, E(400, "Accept the Terms of Service and Privacy Policy to create an account.")
 	}
@@ -189,9 +203,14 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	}
 
 	now := s.now()
+	spec := model.PlanSpecFor(plan)
+	trialEnd := now.Add(model.TrialDays * 24 * time.Hour)
 	rest := model.Restaurant{
-		ID: primitive.NewObjectID(), Name: in.RestaurantName, Slug: slug, Plan: model.PlanStarter,
+		ID: primitive.NewObjectID(), Name: in.RestaurantName, Slug: slug, Plan: plan,
 		Timezone: "UTC", Currency: currency, TaxLabel: "Tax",
+		MessageCredits: spec.MonthlyMessages, MessageUsageMonth: now.Format("2006-01"),
+		MessagesUsedMonth: 0, ExtraMessageCredits: 0, OnlineFeeBps: spec.OnlineFeeBps,
+		BillingStatus: model.BillingTrialing, BillingInterval: interval, TrialEndsAt: &trialEnd,
 		WelcomePercent: 10, WelcomeDays: 30, StreakVisits: 3,
 		QuietHours: []model.QuietWindow{}, CreatedAt: now,
 		Hours: []model.DayHours{}, Onboarding: model.Onboarding{Steps: map[string]string{}},

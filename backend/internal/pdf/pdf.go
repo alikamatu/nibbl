@@ -58,6 +58,9 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt, logo []byte) ([]
 		modLines += len(ln.Modifiers)
 	}
 	height := 174.0 + float64(len(rec.Lines)+modLines)*7 + float64(len(contactLines(rec)))*5
+	if rec.Tip > 0 {
+		height += 7
+	}
 	if rec.CouponCode != "" {
 		height += 42
 	}
@@ -137,6 +140,9 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt, logo []byte) ([]
 		taxLabel = "Tax"
 	}
 	y = pair(doc, y, "Mono", 9, midnightR, midnightG, midnightB, taxLabel, money.Format(rec.Tax, rec.Currency))
+	if rec.Tip > 0 {
+		y = pair(doc, y, "Mono", 9, midnightR, midnightG, midnightB, "Tip", money.Format(rec.Tip, rec.Currency))
+	}
 	doc.SetDrawColor(midnightR, midnightG, midnightB)
 	doc.SetLineWidth(0.6)
 	doc.Line(8, y+1, 84, y+1)
@@ -379,12 +385,13 @@ func RenderStatement(fontDir, name, from, to, currency string, rows []StatementR
 		doc.SetFillColor(mistR, mistG, mistB)
 		doc.SetFont("MonoBold", "", 8)
 		doc.SetTextColor(midnightR, midnightG, midnightB)
-		doc.CellFormat(32, 7, "Receipt", "0", 0, "L", true, 0, "")
-		doc.CellFormat(28, 7, "When", "0", 0, "L", true, 0, "")
-		doc.CellFormat(22, 7, "Table", "0", 0, "L", true, 0, "")
-		doc.CellFormat(28, 7, "Method", "0", 0, "L", true, 0, "")
-		doc.CellFormat(28, 7, "Discount", "0", 0, "R", true, 0, "")
-		doc.CellFormat(28, 7, "Total", "0", 1, "R", true, 0, "")
+		doc.CellFormat(30, 7, "Receipt", "0", 0, "L", true, 0, "")
+		doc.CellFormat(26, 7, "When", "0", 0, "L", true, 0, "")
+		doc.CellFormat(20, 7, "Table", "0", 0, "L", true, 0, "")
+		doc.CellFormat(26, 7, "Method", "0", 0, "L", true, 0, "")
+		doc.CellFormat(24, 7, "Discount", "0", 0, "R", true, 0, "")
+		doc.CellFormat(24, 7, "Tip", "0", 0, "R", true, 0, "")
+		doc.CellFormat(30, 7, "Total", "0", 1, "R", true, 0, "")
 	}
 	header()
 	doc.SetFont("Mono", "", 8)
@@ -396,21 +403,22 @@ func RenderStatement(fontDir, name, from, to, currency string, rows []StatementR
 		}
 		doc.SetTextColor(midnightR, midnightG, midnightB)
 		doc.SetFont("Mono", "", 8)
-		doc.CellFormat(32, 6, row.Number, "0", 0, "L", false, 0, "")
-		doc.CellFormat(28, 6, row.When, "0", 0, "L", false, 0, "")
-		doc.CellFormat(22, 6, row.Table, "0", 0, "L", false, 0, "")
+		doc.CellFormat(30, 6, row.Number, "0", 0, "L", false, 0, "")
+		doc.CellFormat(26, 6, row.When, "0", 0, "L", false, 0, "")
+		doc.CellFormat(20, 6, row.Table, "0", 0, "L", false, 0, "")
 		doc.SetFont("Mono", "", 8)
-		doc.CellFormat(28, 6, row.Method, "0", 0, "L", false, 0, "")
+		doc.CellFormat(26, 6, row.Method, "0", 0, "L", false, 0, "")
 		doc.SetFont("Inter", "", 8)
-		doc.CellFormat(28, 6, money.Format(row.Discount, currency), "0", 0, "R", false, 0, "")
-		doc.CellFormat(28, 6, money.Format(row.Total, currency), "0", 1, "R", false, 0, "")
+		doc.CellFormat(24, 6, money.Format(row.Discount, currency), "0", 0, "R", false, 0, "")
+		doc.CellFormat(24, 6, money.Format(row.Tip, currency), "0", 0, "R", false, 0, "")
+		doc.CellFormat(30, 6, money.Format(row.Total, currency), "0", 1, "R", false, 0, "")
 	}
 	doc.Ln(3)
 	doc.SetFont("Jakarta", "", 12)
 	doc.CellFormat(0, 8, "Total  "+money.Format(totals.Total, currency), "", 1, "R", false, 0, "")
 	doc.SetFont("Inter", "", 9)
 	doc.SetTextColor(slateR, slateG, slateB)
-	doc.CellFormat(0, 5, fmt.Sprintf("%d receipts  ·  discounts %s", len(rows), money.Format(totals.Discount, currency)), "", 1, "R", false, 0, "")
+	doc.CellFormat(0, 5, fmt.Sprintf("%d receipts  ·  tips %s  ·  discounts %s", len(rows), money.Format(totals.Tip, currency), money.Format(totals.Discount, currency)), "", 1, "R", false, 0, "")
 	if doc.Error() != nil {
 		return nil, doc.Error()
 	}
@@ -427,6 +435,7 @@ type StatementRow struct {
 	Table    string
 	Method   string
 	Discount int64
+	Tip      int64
 	Total    int64
 }
 

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
 	"github.com/nibbl-menu/nibbl/internal/pay"
@@ -17,6 +19,32 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 )
+
+// ComputePlatformFee calculates Nibbl's platform fee in minor units for a payment.
+// Tips are 100% exempt from platform fees, even when the bill is split across shares.
+func ComputePlatformFee(paymentAmount, orderTotal, orderTip int64, feeBps int) int64 {
+	if paymentAmount <= 0 || orderTotal <= 0 || feeBps <= 0 {
+		return 0
+	}
+	if orderTip < 0 {
+		orderTip = 0
+	}
+	nonTipTotal := orderTotal - orderTip
+	if nonTipTotal <= 0 {
+		return 0
+	}
+	feeBase := nonTipTotal
+	if paymentAmount < orderTotal {
+		feeBase = (paymentAmount*nonTipTotal + orderTotal/2) / orderTotal
+	}
+	if feeBase > paymentAmount {
+		feeBase = paymentAmount
+	}
+	if feeBase <= 0 {
+		return 0
+	}
+	return money.Pct(feeBase, feeBps)
+}
 
 type PayStart struct {
 	Order            model.Order    `json:"order"`
@@ -92,7 +120,8 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 	if channel == "mobile_money" {
 		payMethod = "mobile_money"
 	}
-	fee := money.Pct(amount, tc.Restaurant.OnlineFeeBps)
+	feeBps := model.PlanSpecFor(tc.Restaurant.Plan).OnlineFeeBps
+	fee := ComputePlatformFee(amount, order.Total, order.Tip, feeBps)
 	ref := "nibbl_" + primitive.NewObjectID().Hex()
 	payment := model.Payment{
 		ID:           primitive.NewObjectID(),
@@ -113,20 +142,59 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 	_, _ = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"paymentStatus": model.PayPending, "updatedAt": s.now()}})
 	order.PaymentStatus = model.PayPending
 	if s.Pay == nil || s.Pay.Mock() {
+		q := "?reference=" + ref + "&channel=" + payMethod
 		return PayStart{
 			Order:            order,
 			Reference:        ref,
-			AuthorizationURL: s.Cfg.AppBaseURL + "/pay/mock?reference=" + ref,
+			AuthorizationURL: s.Cfg.AppBaseURL + "/pay/mock" + q,
 		}, nil
+	}
+	if email == "" && !order.GuestProfileID.IsZero() {
+		var gp model.GuestProfile
+		if err := s.c("guest_profiles").FindOne(ctx, bson.M{"_id": order.GuestProfileID, "restaurantId": order.RestaurantID}).Decode(&gp); err == nil && gp.Email != "" {
+			email = gp.Email
+		}
 	}
 	if email == "" {
 		email = "guest@nibbl.menu"
 	}
-	url, err := s.Pay.Initialize(ctx, email, amount+fee, ref, s.Cfg.AppBaseURL+"/pay/return?reference="+ref)
-	if err != nil {
-		return PayStart{}, E(502, "Your payment didn't go through. Try another way to pay, or pay later.")
+	channels := []string{"card", "mobile_money"}
+	switch channel {
+	case "mobile_money":
+		channels = []string{"mobile_money"}
+	case "card":
+		channels = []string{"card"}
 	}
-	return PayStart{Order: order, Reference: ref, AuthorizationURL: url}, nil
+	subaccount := ""
+	if code := strings.TrimSpace(tc.Restaurant.PaystackSubaccountCode); code != "" && !strings.HasPrefix(code, "ACCT_mock_") {
+		subaccount = code
+	}
+	callback := fmt.Sprintf("%s/pay/return?reference=%s&token=%s&order=%s", s.Cfg.AppBaseURL, ref, token, order.ID.Hex())
+	authURL, err := s.Pay.Initialize(ctx, pay.InitInput{
+		Email:             email,
+		Amount:            amount,
+		Currency:          tc.Restaurant.Currency,
+		Reference:         ref,
+		CallbackURL:       callback,
+		Channels:          channels,
+		Subaccount:        subaccount,
+		TransactionCharge: fee,
+		Metadata: map[string]any{
+			"restaurantId":   order.RestaurantID.Hex(),
+			"restaurantName": tc.Restaurant.Name,
+			"orderId":        order.ID.Hex(),
+			"orderNumber":    order.Number,
+			"tableLabel":     order.TableLabel,
+			"splitId":        splitID,
+			"tip":            order.Tip,
+			"platformFee":    fee,
+		},
+	})
+	if err != nil {
+		log.Printf("paystack initialize (%s): %v", ref, err)
+		return PayStart{}, E(502, "Your payment didn't go through. Try another way to pay, or pay at the counter.")
+	}
+	return PayStart{Order: order, Reference: ref, AuthorizationURL: authURL}, nil
 }
 
 func (s *Service) settleFree(ctx context.Context, order model.Order) (PayStart, error) {
@@ -190,6 +258,8 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	var outOrder model.Order
 	var outReceipt *model.Receipt
 	var rest model.Restaurant
+	var paidProfile *model.GuestProfile
+	justPaid := false
 	err := s.tx(ctx, func(ctx mongo.SessionContext) error {
 		var payment model.Payment
 		err := s.c("payments").FindOne(ctx, bson.M{"reference": reference}).Decode(&payment)
@@ -243,12 +313,14 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 			outOrder = order
 			return err
 		}
-		rec, err := s.finishPaid(ctx, &order, &rest, method, now)
+		rec, gp, err := s.finishPaid(ctx, &order, &rest, method, now)
 		if err != nil {
 			return err
 		}
 		outOrder = order
 		outReceipt = rec
+		paidProfile = gp
+		justPaid = true
 		return nil
 	})
 	if err != nil {
@@ -256,6 +328,9 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	}
 	if outReceipt != nil && outReceipt.PDFKey == "" {
 		s.attachPDF(ctx, outReceipt)
+	}
+	if justPaid && outReceipt != nil && paidProfile != nil {
+		s.emailGuestReceipt(ctx, rest, *paidProfile, *outReceipt)
 	}
 	if outOrder.Status != model.OrderAwaitingPayment {
 		if outOrder.Status == model.OrderNew {
@@ -302,23 +377,23 @@ func applySplit(order *model.Order, payment model.Payment, method, reference str
 	return paidSum >= order.Total, nil
 }
 
-func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest *model.Restaurant, method string, now time.Time) (*model.Receipt, error) {
+func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest *model.Restaurant, method string, now time.Time) (*model.Receipt, *model.GuestProfile, error) {
 	if !order.CouponCodeID.IsZero() {
 		if _, err := s.c("coupon_codes").UpdateOne(ctx,
 			bson.M{"_id": order.CouponCodeID, "status": bson.M{"$in": []string{model.CouponReserved, model.CouponIssued}}},
 			bson.M{"$set": bson.M{"status": model.CouponRedeemed, "redeemedAt": now, "redeemedOrderId": order.ID, "discount": order.Discount}},
 		); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var profile model.GuestProfile
 	hasGuest := !order.GuestProfileID.IsZero()
 	if hasGuest {
 		if err := s.c("guest_profiles").FindOne(ctx, bson.M{"_id": order.GuestProfileID, "restaurantId": order.RestaurantID}).Decode(&profile); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := s.bumpGuest(ctx, &profile, *order, now); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if profile.Name != "" {
 			order.GuestName = profile.Name
@@ -326,11 +401,11 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 	}
 	issued, err := s.issueNextCoupon(ctx, *rest, *order, profile, hasGuest, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	num, err := s.nextNumber(ctx, rest.ID, "NBL")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rec := &model.Receipt{
 		ID:             primitive.NewObjectID(),
@@ -349,6 +424,7 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		ServiceBps:     rest.ServiceChargeBps,
 		Tax:            order.Tax,
 		TaxLabel:       rest.TaxLabel,
+		Tip:            order.Tip,
 		Total:          order.Total,
 		PaymentMethod:  method,
 		CouponCode:     issued.Code,
@@ -368,7 +444,7 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		rec.VerifyURL = s.Cfg.AppBaseURL + "/verify/" + num
 	}
 	if _, err := s.c("receipts").InsertOne(ctx, rec); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	order.PaymentStatus = model.PayPaid
 	order.PaymentMethod = method
@@ -387,14 +463,36 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		set["status"] = model.OrderNew
 	}
 	if _, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hasGuest && profile.Consent && model.PlanAtLeast(rest.Plan, model.PlanPro) {
 		if err := s.scheduleWinback(ctx, *rest, profile, *order, issued, now); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return rec, nil
+	if hasGuest {
+		return rec, &profile, nil
+	}
+	return rec, nil, nil
+}
+
+func (s *Service) emailGuestReceipt(ctx context.Context, rest model.Restaurant, profile model.GuestProfile, rec model.Receipt) {
+	if profile.Email == "" {
+		return
+	}
+	brand := s.brand()
+	unsub := ""
+	if profile.UnsubToken != "" {
+		unsub = brand.Link("/unsubscribe/" + profile.UnsubToken)
+	}
+	m := brand.GuestReceipt(
+		messaging.Person{Name: profile.Name, Email: profile.Email},
+		rest.Name, rec.Number, rec.TableLabel,
+		money.Format(rec.Total, rest.Currency),
+		brand.Link("/r/"+rec.Number),
+		unsub,
+	)
+	_ = s.sendGuestEmail(ctx, rest, profile.ID, primitive.NilObjectID, profile.Email, m)
 }
 
 func (s *Service) bumpGuest(ctx context.Context, profile *model.GuestProfile, order model.Order, now time.Time) error {
@@ -472,6 +570,17 @@ func (s *Service) ApplyWebhook(ctx context.Context, body []byte, signature strin
 	if ev.Event != "charge.success" || ev.Data.Status != "success" {
 		return nil
 	}
+	if strings.HasPrefix(ev.Data.Reference, "sub_") {
+		if err := s.applyBillingWebhook(ctx, ev.Data.Reference, ev.Data.Amount, ev.Data.Channel); err != nil {
+			return err
+		}
+		key := fmt.Sprintf("paystack:%s", ev.Data.Reference)
+		if ev.Data.ID != 0 {
+			key = fmt.Sprintf("paystack:%d", ev.Data.ID)
+		}
+		_, _ = s.c("webhook_events").InsertOne(ctx, bson.M{"_id": key, "reference": ev.Data.Reference, "receivedAt": s.now()})
+		return nil
+	}
 	var payment model.Payment
 	err := s.c("payments").FindOne(ctx, bson.M{"reference": ev.Data.Reference}).Decode(&payment)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -480,7 +589,7 @@ func (s *Service) ApplyWebhook(ctx context.Context, body []byte, signature strin
 	if err != nil {
 		return err
 	}
-	if ev.Data.Amount != payment.Amount+payment.PlatformFee {
+	if ev.Data.Amount != payment.Amount {
 		return E(409, "The payment amount doesn't match the order.")
 	}
 	method := payment.Method
@@ -515,15 +624,90 @@ func (s *Service) PaymentStatus(ctx context.Context, reference string) (map[stri
 	_ = s.c("orders").FindOne(ctx, bson.M{"_id": payment.OrderID}).Decode(&order)
 	var table model.Table
 	_ = s.c("tables").FindOne(ctx, bson.M{"_id": order.TableID}).Decode(&table)
+	var rest model.Restaurant
+	_ = s.c("restaurants").FindOne(ctx, bson.M{"_id": payment.RestaurantID}).Decode(&rest)
 	out := map[string]any{
-		"status":     payment.Status,
-		"orderId":    order.ID.Hex(),
-		"tableToken": table.Token,
-		"reference":  reference,
+		"status":         payment.Status,
+		"orderId":        order.ID.Hex(),
+		"orderStatus":    order.Status,
+		"paymentStatus":  order.PaymentStatus,
+		"tableToken":     table.Token,
+		"tableLabel":     order.TableLabel,
+		"restaurantName": rest.Name,
+		"currency":       rest.Currency,
+		"amount":         payment.Amount,
+		"tip":            order.Tip,
+		"platformFee":    payment.PlatformFee,
+		"channel":        payment.Method,
+		"reference":      reference,
 	}
 	var rec model.Receipt
 	if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": order.ID}).Decode(&rec); err == nil {
 		out["receiptNumber"] = rec.Number
+	}
+	return out, nil
+}
+
+// VerifyPayment confirms a Paystack reference directly with Paystack's verify
+// API (used by /pay/return so guests don't have to wait on webhook latency).
+func (s *Service) VerifyPayment(ctx context.Context, reference string) (map[string]any, error) {
+	if reference == "" {
+		return nil, E(400, "Missing payment reference.")
+	}
+	var payment model.Payment
+	err := s.c("payments").FindOne(ctx, bson.M{"reference": reference}).Decode(&payment)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, E(404, "We couldn't find that payment.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if payment.Status == "success" || s.Pay == nil || s.Pay.Mock() {
+		return s.PaymentStatus(ctx, reference)
+	}
+	tx, err := s.Pay.VerifyTransaction(ctx, reference)
+	if err != nil {
+		// Return current local status with a soft hint so /pay/return can keep polling.
+		out, stErr := s.PaymentStatus(ctx, reference)
+		if stErr != nil {
+			return nil, stErr
+		}
+		out["gatewayMessage"] = err.Error()
+		return out, nil
+	}
+	switch tx.Status {
+	case "success":
+		if tx.Amount != payment.Amount {
+			return nil, E(409, "The payment amount doesn't match the order.")
+		}
+		method := payment.Method
+		switch tx.Channel {
+		case "mobile_money":
+			method = "mobile_money"
+		case "card":
+			method = "card"
+		}
+		if _, _, err := s.ConfirmReference(ctx, reference, method); err != nil {
+			return nil, err
+		}
+	case "failed", "abandoned", "reversed":
+		_, _ = s.c("payments").UpdateByID(ctx, payment.ID, bson.M{"$set": bson.M{"status": "failed"}})
+		out, stErr := s.PaymentStatus(ctx, reference)
+		if stErr != nil {
+			return nil, stErr
+		}
+		out["status"] = "failed"
+		if tx.GatewayResponse != "" {
+			out["gatewayMessage"] = tx.GatewayResponse
+		}
+		return out, nil
+	}
+	out, stErr := s.PaymentStatus(ctx, reference)
+	if stErr != nil {
+		return nil, stErr
+	}
+	if tx.GatewayResponse != "" {
+		out["gatewayMessage"] = tx.GatewayResponse
 	}
 	return out, nil
 }

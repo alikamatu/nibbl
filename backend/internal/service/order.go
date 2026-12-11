@@ -15,7 +15,25 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
+func cleanTip(tip, subtotal int64) (int64, error) {
+	if tip < 0 {
+		return 0, E(400, "Tip cannot be negative.")
+	}
+	maxTip := subtotal*5 + 500000
+	if maxTip < 500000 {
+		maxTip = 500000
+	}
+	if tip > maxTip {
+		return 0, E(400, "That tip amount looks too high. Double-check the number.")
+	}
+	return tip, nil
+}
+
 func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, guestID primitive.ObjectID) (model.Order, error) {
+	return s.PlaceOrderWithTip(ctx, token, couponCode, guestID, 0)
+}
+
+func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode string, guestID primitive.ObjectID, tip int64) (model.Order, error) {
 	tc, err := s.TableByToken(ctx, token)
 	if err != nil {
 		return model.Order{}, err
@@ -45,6 +63,10 @@ func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, gues
 		re.ID = ln.ID
 		lines = append(lines, re)
 		subtotal += re.LineTotal
+	}
+	tip, err = cleanTip(tip, subtotal)
+	if err != nil {
+		return model.Order{}, err
 	}
 	var code *model.CouponCode
 	discount := int64(0)
@@ -80,7 +102,8 @@ func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, gues
 		Discount:       totals.Discount,
 		ServiceCharge:  totals.Service,
 		Tax:            totals.Tax,
-		Total:          totals.Total,
+		Tip:            tip,
+		Total:          totals.Total + tip,
 		Splits:         []model.Split{},
 		CreatedAt:      s.now(),
 		UpdatedAt:      s.now(),
@@ -120,6 +143,59 @@ func (s *Service) PlaceOrder(ctx context.Context, token, couponCode string, gues
 	cart.Lines = []model.OrderLine{}
 	s.emit(tc.Restaurant.ID, tc.Table.ID, "cart.updated", cart)
 	order.Normalize()
+	return order, nil
+}
+
+// SetOrderTip updates the tip on an unpaid order before checkout starts.
+func (s *Service) SetOrderTip(ctx context.Context, token string, orderID primitive.ObjectID, tip int64) (model.Order, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return model.Order{}, err
+	}
+	var order model.Order
+	err = s.c("orders").FindOne(ctx, bson.M{"_id": orderID, "restaurantId": tc.Restaurant.ID, "tableId": tc.Table.ID}).Decode(&order)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return model.Order{}, E(404, "We couldn't find that order.")
+	}
+	if err != nil {
+		return model.Order{}, err
+	}
+	order.Normalize()
+	if order.PaymentStatus == model.PayPaid || order.PaymentStatus == model.PayPartial {
+		return model.Order{}, E(409, "Tip can't be changed once payment has been made.")
+	}
+	if order.Status == model.OrderCancelled {
+		return model.Order{}, E(409, "This order was cancelled.")
+	}
+	for _, sp := range order.Splits {
+		if sp.Status == model.PayPaid {
+			return model.Order{}, E(409, "Tip can't be changed after a split share is paid.")
+		}
+	}
+	tip, err = cleanTip(tip, order.Subtotal)
+	if err != nil {
+		return model.Order{}, err
+	}
+	net := order.Subtotal - order.Discount
+	if net < 0 {
+		net = 0
+	}
+	baseTotal := net + order.ServiceCharge + order.Tax
+	order.Tip = tip
+	order.Total = baseTotal + tip
+	order.UpdatedAt = s.now()
+	set := bson.M{"tip": order.Tip, "total": order.Total, "updatedAt": order.UpdatedAt}
+	if len(order.Splits) >= 2 {
+		parts := money.EqualSplits(order.Total, len(order.Splits))
+		for i := range order.Splits {
+			order.Splits[i].Amount = parts[i]
+		}
+		set["splits"] = order.Splits
+	}
+	if _, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set}); err != nil {
+		return model.Order{}, err
+	}
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
 	return order, nil
 }
 
@@ -215,6 +291,9 @@ func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primi
 	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"status": status, "updatedAt": now}})
 	if err != nil {
 		return model.Order{}, err
+	}
+	if status == model.OrderReady {
+		s.notifyOrderReady(ctx, order)
 	}
 	if status == model.OrderServed {
 		_, _ = s.c("tables").UpdateByID(ctx, order.TableID, bson.M{"$set": bson.M{"status": "free"}})

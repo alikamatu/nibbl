@@ -8,6 +8,8 @@ import { money } from "@/lib/format";
 type Report = {
   orderCount: number;
   revenue: number;
+  tipTotal?: number;
+  tippedOrders?: number;
   averageOrderValue: number;
   returnRate: number;
   returningGuests: number;
@@ -90,9 +92,14 @@ export default function AnalyticsPage() {
   return (
     <>
       {header}
-      <div className="u-stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat k="Orders" v={String(report.orderCount)} />
+      <div className="u-stagger grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Stat k="Orders" v={String(report.orderCount)} hint={money(report.revenue, currency)} />
         <Stat k="Average order" v={money(report.averageOrderValue, currency)} />
+        <Stat
+          k="Tips"
+          v={money(report.tipTotal || 0, currency)}
+          hint={`${report.tippedOrders || 0} tipped · 0% fee`}
+        />
         <Stat
           k="Return rate"
           v={`${Math.round(report.returnRate * 100)}%`}

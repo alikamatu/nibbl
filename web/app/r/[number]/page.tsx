@@ -35,6 +35,7 @@ type Receipt = {
   serviceBps: number;
   tax: number;
   taxLabel: string;
+  tip?: number;
   total: number;
   paymentMethod: string;
   currency?: string;
@@ -126,6 +127,7 @@ export default function ReceiptPage() {
           v={money(rec.serviceCharge, ccy)}
         />
         <Line k={rec.taxLabel || "Tax"} v={money(rec.tax, ccy)} />
+        {rec.tip && rec.tip > 0 ? <Line k="Tip" v={money(rec.tip, ccy)} /> : null}
         <div className="mt-3 flex justify-between gap-3 border-t-2 border-midnight pt-3 font-heading text-2xl font-bold">
           <span>Total</span>
           <span className="money">{money(rec.total, ccy)}</span>

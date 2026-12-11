@@ -138,7 +138,7 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 	if unsub != "" {
 		body += "\n\nUnsubscribe: " + unsub
 	}
-	channel := "sms"
+	channel := s.preferredPhoneChannel()
 	to := profile.Phone
 	if to == "" {
 		channel = "email"
@@ -147,18 +147,21 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 	if to == "" {
 		return nil
 	}
-	res, err := s.c("restaurants").UpdateOne(ctx, bson.M{"_id": rest.ID, "messageCredits": bson.M{"$gt": 0}}, bson.M{"$inc": bson.M{"messageCredits": -1}})
-	if err != nil {
+	if err := s.ensureMessageMonth(ctx, &rest); err != nil {
 		return err
 	}
-	if res.ModifiedCount > 0 {
-		s.invalidateRestaurant(ctx, rest.ID)
-	}
-	if res.ModifiedCount == 0 {
-		_ = s.deliver(ctx, model.Message{
+	if rest.MessageCredits <= 0 {
+		_ = s.deliverRich(ctx, model.Message{
 			RestaurantID: rest.ID, GuestProfileID: profile.ID, Channel: channel, To: to,
 			Body: body, Kind: job.Type, Status: "skipped",
-		})
+		}, nil)
+		return nil
+	}
+	if _, err := s.consumeMessageAllowance(ctx, &rest, 1, true); err != nil {
+		_ = s.deliverRich(ctx, model.Message{
+			RestaurantID: rest.ID, GuestProfileID: profile.ID, Channel: channel, To: to,
+			Body: body, Kind: job.Type, Status: "skipped",
+		}, nil)
 		return nil
 	}
 	if channel == "email" {
@@ -168,7 +171,15 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 		)
 		return s.sendGuestEmail(ctx, rest, profile.ID, primitive.NilObjectID, to, m)
 	}
-	return s.deliver(ctx, model.Message{
+	var tpl *messaging.Template
+	if channel == "whatsapp" {
+		tpl = &messaging.Template{
+			Name:       s.Cfg.WhatsAppTplWinback,
+			Language:   s.Cfg.WhatsAppTemplateLang,
+			Parameters: []string{name, rest.Name, code},
+		}
+	}
+	return s.deliverRich(ctx, model.Message{
 		RestaurantID: rest.ID, GuestProfileID: profile.ID, Channel: channel, To: to, Body: body, Kind: job.Type,
-	})
+	}, tpl)
 }

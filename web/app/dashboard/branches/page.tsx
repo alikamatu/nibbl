@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PlanLimitBanner, PlanUsageBadge } from "@/components/dash/PlanLimitBanner";
 import { PageHeader, downloadFile, errText, staffApi } from "@/components/dash/Shell";
 import {
   Badge,
@@ -8,11 +9,13 @@ import {
   EmptyState,
   Field,
   Input,
+  LinkButton,
   Sheet,
   SkeletonRows,
   useToast,
 } from "@/components/ui";
 import { IconBranches, IconDownload, IconExternal, IconPlus } from "@/components/ui/icons";
+import { billingApi, isPlanLimitError, type BillingOverview } from "@/lib/billing";
 import { API } from "@/lib/format";
 import { useAccess } from "@/lib/rbac";
 
@@ -24,6 +27,8 @@ export default function BranchesPage() {
   const { can } = useAccess();
   const [branches, setBranches] = useState<Branch[] | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
+  const [billing, setBilling] = useState<BillingOverview | null>(null);
+  const [limitErr, setLimitErr] = useState("");
   const [draft, setDraft] = useState<Record<string, Branch>>({});
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: "", address: "" });
@@ -38,6 +43,12 @@ export default function BranchesPage() {
     setBranches(b);
     setTables(t);
     setDraft(Object.fromEntries(b.map((row) => [row.id, { ...row }])));
+    billingApi
+      .get()
+      .then(setBilling)
+      .catch(() => {
+        /* non-blocking */
+      });
   }
   useEffect(() => {
     load().catch((e) => {
@@ -71,11 +82,14 @@ export default function BranchesPage() {
     try {
       await staffApi("/api/branches", { method: "POST", body: JSON.stringify(form) });
       await load();
+      setLimitErr("");
       toast.success(`${form.name.trim()} added.`);
       setForm({ name: "", address: "" });
       setAdding(false);
     } catch (e) {
-      setFormErr(errText(e));
+      const msg = errText(e);
+      setFormErr(msg);
+      if (isPlanLimitError(e)) setLimitErr(msg);
     } finally {
       setBusy("");
     }
@@ -88,14 +102,30 @@ export default function BranchesPage() {
     <>
       <PageHeader
         title="Branches"
-        description="Each branch has its own tables. A second branch is part of Pro."
+        description="Each branch has its own tables. Starter includes 1 branch, Growth includes 3, and Pro includes 15 (+GH₵ 99/mo per extra branch)."
         actions={
-          can("branches.create") ? (
-            <Button leading={<IconPlus size={18} />} onClick={() => setAdding(true)}>
-              Add branch
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2.5">
+            {billing ? (
+              <PlanUsageBadge
+                used={billing.usage.branches}
+                limit={billing.usage.allowedBranches}
+                noun="branches"
+              />
+            ) : null}
+            {can("branches.create") ? (
+              <Button leading={<IconPlus size={18} />} onClick={() => setAdding(true)}>
+                Add branch
+              </Button>
+            ) : null}
+          </div>
         }
+      />
+      <PlanLimitBanner
+        plan={billing?.plan}
+        used={billing?.usage.branches}
+        limit={billing?.usage.allowedBranches}
+        resource="branches"
+        errorMessage={limitErr}
       />
       {branches === null ? (
         <SkeletonRows rows={2} height={220} />
@@ -218,6 +248,11 @@ export default function BranchesPage() {
               autoComplete="street-address"
             />
           </Field>
+          {limitErr && formErr ? (
+            <LinkButton href="/dashboard/settings#billing" size="sm" variant="primary">
+              Add extra branch or upgrade plan
+            </LinkButton>
+          ) : null}
           <Button type="submit" size="lg" block loading={busy === "add"}>
             Add branch
           </Button>
