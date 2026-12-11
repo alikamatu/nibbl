@@ -14,14 +14,14 @@
   "dependencies": {
     "next": "14.2.15",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@nibbl/eslint-config": "workspace:*",
     "@nibbl/typescript-config": "workspace:*",
     "@types/node": "20.16.5",
     "@types/react": "18.3.5",
-    "@types/react-dom": "18.3.0",
+    "@types/react-dom": "19.3.0",
     "autoprefixer": "10.7.1",
     "eslint": "^8.57.1",
     "postcss": "8.5.34",
