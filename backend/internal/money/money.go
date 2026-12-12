@@ -86,6 +86,12 @@ func Compute(subtotal, discount int64, serviceBps, taxBps int) Totals {
 
 // Discount for a percent (0–100) or a fixed minor-unit amount.
 func Discount(subtotal int64, kind string, value int64) int64 {
+	return DiscountCapped(subtotal, kind, value, 0)
+}
+
+// DiscountCapped computes a percentage or fixed discount and optionally caps percentage discounts at maxDiscount (when > 0).
+func DiscountCapped(subtotal int64, kind string, value, maxDiscount int64) int64 {
+	var d int64
 	switch kind {
 	case "percent":
 		if value < 0 {
@@ -94,18 +100,25 @@ func Discount(subtotal int64, kind string, value int64) int64 {
 		if value > 100 {
 			value = 100
 		}
-		return Pct(subtotal, int(value)*100)
+		d = Pct(subtotal, int(value)*100)
+		if maxDiscount > 0 && d > maxDiscount {
+			d = maxDiscount
+		}
 	case "fixed":
 		if value < 0 {
 			return 0
 		}
-		if value > subtotal {
-			return subtotal
-		}
-		return value
+		d = value
 	default:
 		return 0
 	}
+	if d > subtotal {
+		d = subtotal
+	}
+	if d < 0 {
+		return 0
+	}
+	return d
 }
 
 // EqualSplits divides a total into n shares. The last share takes the remainder.

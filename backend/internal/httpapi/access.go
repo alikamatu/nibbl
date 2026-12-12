@@ -81,11 +81,14 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"POST", "/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", need(rbac.MenuUpdate), s.setOptionPhoto},
 		{"DELETE", "/api/items/{id}/modifiers/{groupID}/options/{optionID}/photo", need(rbac.MenuDelete), s.deleteOptionPhoto},
 
+		{"GET", "/api/coupons/overview", need(rbac.CouponsView), s.couponOverview},
+		{"PUT", "/api/coupons/auto-rewards", need(rbac.CouponsUpdate), s.updateAutoRewards},
 		{"GET", "/api/coupons", need(rbac.CouponsView), s.listCoupons},
 		{"POST", "/api/coupons", need(rbac.CouponsCreate), s.createCoupon},
 		{"PATCH", "/api/coupons/{id}", need(rbac.CouponsUpdate), s.updateCoupon},
 		{"POST", "/api/coupons/{id}/issue", need(rbac.CouponsIssue), s.issueCoupon},
 		{"GET", "/api/coupon-codes", need(rbac.CouponsView), s.listCodes},
+		{"POST", "/api/coupon-codes/{id}/revoke", need(rbac.CouponsUpdate), s.revokeCouponCode},
 		{"POST", "/api/quiet-hours/detect", need(rbac.CouponsUpdate), s.detectQuiet},
 		{"PUT", "/api/quiet-hours", need(rbac.CouponsUpdate), s.setQuiet},
 
@@ -98,6 +101,7 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"GET", "/api/messages/summary", need(rbac.CampaignsView, rbac.SettingsView), s.messagesSummary},
 		{"GET", "/api/feedback", need(rbac.FeedbackView), s.listFeedback},
 		{"POST", "/api/feedback/{id}/seen", need(rbac.FeedbackUpdate), s.seeFeedback},
+		{"POST", "/api/feedback/{id}/recover", need(rbac.FeedbackUpdate, rbac.CouponsIssue), s.recoverFeedback},
 		{"GET", "/api/analytics", need(rbac.AnalyticsView), s.analytics},
 
 		{"POST", "/api/branches", need(rbac.BranchesCreate), s.saveBranch},

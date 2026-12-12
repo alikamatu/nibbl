@@ -121,7 +121,11 @@ func (s *Service) winback(ctx context.Context, job model.Job) error {
 			"expiresAt": bson.M{"$gt": s.now()},
 		}).Decode(&coupon)
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			issued, ierr := s.insertCode(ctx, rest, profile, true, "percent", int64(rest.WelcomePercent), rest.WelcomeMinSpend, false, "winback", fmt.Sprintf("%d%% off", rest.WelcomePercent), s.now())
+			pct := rest.WelcomePercent
+			if pct <= 0 {
+				pct = 10
+			}
+			issued, ierr := s.insertCode(ctx, rest, profile, true, "percent", int64(pct), rest.WelcomeMinSpend, rest.WelcomeMaxDiscount, false, "winback", fmt.Sprintf("%d%% off", pct), rest.WelcomeDays, s.now())
 			if ierr != nil {
 				return ierr
 			}

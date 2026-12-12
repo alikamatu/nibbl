@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useGuest } from "@/components/guest/GuestFrame";
 import { computeTipCents, type TipChoice, TipSelector } from "@/components/guest/TipSelector";
 import {
@@ -50,11 +50,28 @@ const payStatusLabel = (s: string) =>
 const payStatusTone = (s: string) =>
   s === "paid" ? "green" : s === "pay_later" || s === "partial" ? "amber" : "neutral";
 
+type CouponPreview = {
+  code: string;
+  offer: string;
+  terms: string;
+  kind: string;
+  value: number;
+  maxDiscount: number;
+  discount: number;
+  subtotal: number;
+  serviceCharge: number;
+  tax: number;
+  total: number;
+};
+
 export default function CartPage() {
   const { data, token, reload, guestToken } = useGuest();
   const router = useRouter();
   const toast = useToast();
   const [code, setCode] = useState("");
+  const [applied, setApplied] = useState<CouponPreview | null>(null);
+  const [couponErr, setCouponErr] = useState("");
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
@@ -67,6 +84,41 @@ export default function CartPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
 
+  const subLive = (data?.cart.lines || []).reduce((n, l) => n + l.lineTotal, 0);
+
+  async function applyCoupon(raw?: string) {
+    const target = (raw ?? code).trim().toUpperCase();
+    if (!target) {
+      setApplied(null);
+      setCouponErr("");
+      return;
+    }
+    setApplyingCoupon(true);
+    setCouponErr("");
+    try {
+      const res = await api<CouponPreview>(`/api/t/${token}/coupons/preview`, {
+        method: "POST",
+        token: guestToken,
+        body: JSON.stringify({ code: target }),
+      });
+      setCode(res.code);
+      setApplied(res);
+      setCouponErr("");
+    } catch (e) {
+      setApplied(null);
+      setCouponErr(e instanceof Error ? e.message : "We couldn't apply that code.");
+    } finally {
+      setApplyingCoupon(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!applied || subLive <= 0) return;
+    if (applied.subtotal === subLive) return;
+    applyCoupon(applied.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subLive]);
+
   if (!data)
     return (
       <div className="grid gap-3 pt-2">
@@ -77,15 +129,20 @@ export default function CartPage() {
   const cur = data.restaurant.currency;
   const lines = data.cart.lines;
   const orders = data.orders || [];
-  const sub = lines.reduce((n, l) => n + l.lineTotal, 0);
-  const estService =
-    data.restaurant.serviceChargeBps > 0
+  const sub = subLive;
+  const discountAmount = applied ? applied.discount : 0;
+  const estService = applied
+    ? applied.serviceCharge
+    : data.restaurant.serviceChargeBps > 0
       ? Math.floor((sub * data.restaurant.serviceChargeBps + 5000) / 10000)
       : 0;
-  const estTax =
-    data.restaurant.taxBps > 0 ? Math.floor((sub * data.restaurant.taxBps + 5000) / 10000) : 0;
+  const estTax = applied
+    ? applied.tax
+    : data.restaurant.taxBps > 0
+      ? Math.floor((sub * data.restaurant.taxBps + 5000) / 10000)
+      : 0;
   const tipAmount = computeTipCents(sub, tipChoice, customTip);
-  const estTotal = sub + estService + estTax + tipAmount;
+  const estTotal = (applied ? applied.total : sub + estService + estTax) + tipAmount;
 
   async function qty(id: string, name: string, next: number) {
     setBusy(id);
@@ -254,30 +311,81 @@ export default function CartPage() {
                 <Field
                   label="Coupon code"
                   optional
+                  error={couponErr}
                   aside={
                     saved && code !== saved.code ? (
                       <button
                         type="button"
                         className="u-btn u-btn-link !text-[14px]"
-                        onClick={() => setCode(saved.code)}
+                        onClick={() => {
+                          setCode(saved.code);
+                          applyCoupon(saved.code);
+                        }}
                       >
                         Use {saved.code}
                       </button>
                     ) : null
                   }
                 >
-                  <Input
-                    start={<IconTicket size={18} />}
-                    className="font-mono uppercase tracking-wider"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.toUpperCase().replace(/\s/g, ""))}
-                    placeholder="AMA-7K4Q"
-                    autoCapitalize="characters"
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={20}
-                  />
+                  <div className="flex gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Input
+                        start={<IconTicket size={18} />}
+                        className="font-mono uppercase tracking-wider"
+                        value={code}
+                        onChange={(e) => {
+                          const next = e.target.value.toUpperCase().replace(/\s/g, "");
+                          setCode(next);
+                          setCouponErr("");
+                          if (applied && next !== applied.code) setApplied(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            applyCoupon();
+                          }
+                        }}
+                        placeholder="AMA-7K4Q or FRIDAY15"
+                        autoCapitalize="characters"
+                        autoComplete="off"
+                        spellCheck={false}
+                        maxLength={24}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant={applied ? "soft" : "dark"}
+                      loading={applyingCoupon}
+                      disabled={!code.trim()}
+                      onClick={() => applyCoupon()}
+                    >
+                      {applied ? "Re-check" : "Apply"}
+                    </Button>
+                  </div>
                 </Field>
+                {applied ? (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#22a06b]/25 bg-[#22a06b]/10 px-3.5 py-2.5 text-[13.5px] text-[#116443]">
+                    <div className="min-w-0">
+                      <p className="font-semibold">
+                        {applied.code} applied · {applied.offer} (−{money(applied.discount, cur)})
+                      </p>
+                      {applied.terms ? (
+                        <p className="text-[12px] opacity-80">{applied.terms}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="text-[12.5px] font-semibold underline underline-offset-2"
+                      onClick={() => {
+                        setApplied(null);
+                        setCode("");
+                        setCouponErr("");
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
               <div className="mt-5">
@@ -296,6 +404,12 @@ export default function CartPage() {
                   <span>Subtotal</span>
                   <span className="money">{money(sub, cur)}</span>
                 </div>
+                {discountAmount > 0 ? (
+                  <div className="flex justify-between text-[14px] font-medium text-[#116443]">
+                    <span>Discount ({applied?.code})</span>
+                    <span className="money">−{money(discountAmount, cur)}</span>
+                  </div>
+                ) : null}
                 {estService > 0 ? (
                   <div className="flex justify-between text-[14px] text-slate">
                     <span>Service charge</span>
@@ -315,12 +429,12 @@ export default function CartPage() {
                   </div>
                 ) : null}
                 <div className="guest-total mt-1">
-                  <span>{code.trim() ? "Estimated total" : "Total"}</span>
+                  <span>{code.trim() && !applied ? "Estimated total" : "Total"}</span>
                   <span className="money">{money(estTotal, cur)}</span>
                 </div>
-                {code.trim() ? (
+                {code.trim() && !applied ? (
                   <p className="text-[13px] text-slate">
-                    Coupon discount is applied before payment.
+                    Tap Apply to preview your discount before paying.
                   </p>
                 ) : null}
               </div>
@@ -487,6 +601,12 @@ export default function CartPage() {
                       </li>
                     ))}
                   </ul>
+                  {discountAmount > 0 ? (
+                    <div className="flex items-center justify-between text-[14px] font-medium text-[#116443]">
+                      <span>Coupon ({applied?.code})</span>
+                      <span className="money">−{money(discountAmount, cur)}</span>
+                    </div>
+                  ) : null}
                   <div className="flex items-center justify-between text-[15px] font-semibold">
                     <span>Pay at the counter</span>
                     <span className="money font-heading text-[18px] font-bold">

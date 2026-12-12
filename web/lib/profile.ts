@@ -15,7 +15,16 @@ export type DayHours = {
 };
 
 export type OnboardingStepKey =
-  "brand" | "cover" | "contact" | "online" | "hours" | "bills" | "tables" | "menu" | "staff";
+  | "plan"
+  | "brand"
+  | "cover"
+  | "contact"
+  | "online"
+  | "hours"
+  | "bills"
+  | "tables"
+  | "menu"
+  | "staff";
 
 export type OnboardingState = {
   steps?: Record<string, "done" | "skipped" | string>;
@@ -62,6 +71,13 @@ export type OnboardingStepMeta = {
 };
 
 export const ONBOARDING_STEPS: OnboardingStepMeta[] = [
+  {
+    key: "plan",
+    title: "Choose your plan",
+    shortTitle: "Plan",
+    subtitle: "Start with a 30-day free trial — no card needed. Switch or subscribe anytime.",
+    skippable: false,
+  },
   {
     key: "brand",
     title: "Your brand",

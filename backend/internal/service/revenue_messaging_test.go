@@ -88,3 +88,30 @@ func TestApprovedPricingPlansAndMessagePacks(t *testing.T) {
 		t.Fatalf("expected valid email to pass")
 	}
 }
+
+func TestCouponManagementHelpers(t *testing.T) {
+	code, err := CleanPublicCode("  friday15 ")
+	if err != nil || code != "FRIDAY15" {
+		t.Fatalf("CleanPublicCode = %q, %v; want FRIDAY15", code, err)
+	}
+	if _, err := CleanPublicCode("ab"); err == nil {
+		t.Fatal("expected short promo code to fail")
+	}
+	if _, err := CleanPublicCode("BAD CODE!"); err == nil {
+		t.Fatal("expected promo code with spaces/punctuation to fail")
+	}
+	if empty, err := CleanPublicCode("   "); err != nil || empty != "" {
+		t.Fatalf("blank promo code = %q, %v; want empty nil", empty, err)
+	}
+
+	rest := model.Restaurant{Currency: "GHS"}
+	terms := formatCouponTerms(rest, "percent", 10000, 5000, false, false, 50, 1)
+	if terms != "Min. spend GH₵ 100.00 · Up to GH₵ 50.00 off · 1 use per guest · First 50 uses" {
+		t.Fatalf("unexpected promo terms: %q", terms)
+	}
+
+	auto := autoRewardsFromRestaurant(model.Restaurant{})
+	if auto.WelcomeDisabled || auto.WelcomePercent != 10 || auto.WelcomeDays != 30 {
+		t.Fatalf("unexpected auto rewards defaults: %+v", auto)
+	}
+}

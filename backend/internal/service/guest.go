@@ -430,7 +430,7 @@ func (s *Service) LeaveFeedback(ctx context.Context, token string, orderID primi
 	low := rating <= 3
 	doc := model.Feedback{
 		ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, BranchID: tc.Branch.ID,
-		OrderID: order.ID, TableLabel: order.TableLabel, GuestName: order.GuestName,
+		OrderID: order.ID, GuestProfileID: order.GuestProfileID, TableLabel: order.TableLabel, GuestName: order.GuestName,
 		Rating: rating, Comment: comment, Private: low, Status: "open", CreatedAt: s.now(),
 	}
 	if _, err := s.c("feedback").InsertOne(ctx, doc); err != nil {

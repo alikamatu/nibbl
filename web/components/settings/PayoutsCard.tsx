@@ -224,7 +224,7 @@ export function PayoutsCard() {
   const feePct = (status.onlineFeeBps / 100).toFixed(2).replace(/\.?0+$/, "");
 
   return (
-    <section id="payouts" className="u-surface u-surface-pad grid gap-5">
+    <section id="payouts" className="u-surface u-surface-pad scroll-mt-24 grid gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="dash-section-title">Payouts &amp; Paystack</h2>

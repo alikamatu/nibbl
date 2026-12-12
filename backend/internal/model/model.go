@@ -32,6 +32,7 @@ const (
 	CouponIssued   = "issued"
 	CouponReserved = "reserved"
 	CouponRedeemed = "redeemed"
+	CouponRevoked  = "revoked"
 
 	CallOpen = "open"
 	CallAck  = "acknowledged"
@@ -85,8 +86,10 @@ type Restaurant struct {
 	MessagesUsedMonth   int                `bson:"messagesUsedMonth" json:"messagesUsedMonth"`
 	ExtraMessageCredits int                `bson:"extraMessageCredits" json:"extraMessageCredits"`
 	OnlineFeeBps        int                `bson:"onlineFeeBps" json:"onlineFeeBps"`
+	WelcomeDisabled     bool               `bson:"welcomeDisabled" json:"welcomeDisabled"`
 	WelcomePercent      int                `bson:"welcomePercent" json:"welcomePercent"`
 	WelcomeMinSpend     int64              `bson:"welcomeMinSpend" json:"welcomeMinSpend"`
+	WelcomeMaxDiscount  int64              `bson:"welcomeMaxDiscount" json:"welcomeMaxDiscount"`
 	WelcomeDays         int                `bson:"welcomeDays" json:"welcomeDays"`
 	StreakPercent       int                `bson:"streakPercent" json:"streakPercent"`
 	StreakVisits        int                `bson:"streakVisits" json:"streakVisits"`
@@ -151,7 +154,7 @@ type DayHours struct {
 
 // OnboardingSteps are the setup screens shown after signup, in order.
 var OnboardingSteps = []string{
-	"brand", "cover", "contact", "online", "hours", "bills", "tables", "menu", "staff",
+	"plan", "brand", "cover", "contact", "online", "hours", "bills", "tables", "menu", "staff",
 }
 
 // Onboarding records each setup step as "done" or "skipped".
@@ -415,18 +418,23 @@ type Receipt struct {
 }
 
 type Coupon struct {
-	ID           primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	Name         string             `bson:"name" json:"name"`
-	Kind         string             `bson:"kind" json:"kind"`
-	Value        int64              `bson:"value" json:"value"`
-	MinSpend     int64              `bson:"minSpend" json:"minSpend"`
-	ExpiresAt    *time.Time         `bson:"expiresAt,omitempty" json:"expiresAt,omitempty"`
-	OneTime      bool               `bson:"oneTime" json:"oneTime"`
-	QuietOnly    bool               `bson:"quietOnly" json:"quietOnly"`
-	Active       bool               `bson:"active" json:"active"`
-	Source       string             `bson:"source" json:"source"`
-	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
+	ID            primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID  primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	Name          string             `bson:"name" json:"name"`
+	Kind          string             `bson:"kind" json:"kind"`
+	Value         int64              `bson:"value" json:"value"`
+	MinSpend      int64              `bson:"minSpend" json:"minSpend"`
+	MaxDiscount   int64              `bson:"maxDiscount" json:"maxDiscount"`
+	PublicCode    string             `bson:"publicCode,omitempty" json:"publicCode,omitempty"`
+	MaxUses       int                `bson:"maxUses,omitempty" json:"maxUses,omitempty"`
+	UsedCount     int                `bson:"usedCount" json:"usedCount"`
+	PerGuestLimit int                `bson:"perGuestLimit,omitempty" json:"perGuestLimit,omitempty"`
+	ExpiresAt     *time.Time         `bson:"expiresAt,omitempty" json:"expiresAt,omitempty"`
+	OneTime       bool               `bson:"oneTime" json:"oneTime"`
+	QuietOnly     bool               `bson:"quietOnly" json:"quietOnly"`
+	Active        bool               `bson:"active" json:"active"`
+	Source        string             `bson:"source" json:"source"`
+	CreatedAt     time.Time          `bson:"createdAt" json:"createdAt"`
 }
 
 type CouponCode struct {
@@ -435,9 +443,14 @@ type CouponCode struct {
 	CouponID        primitive.ObjectID `bson:"couponId,omitempty" json:"couponId,omitempty"`
 	Code            string             `bson:"code" json:"code"`
 	GuestProfileID  primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
+	GuestName       string             `bson:"guestName,omitempty" json:"guestName,omitempty"`
 	Kind            string             `bson:"kind" json:"kind"`
 	Value           int64              `bson:"value" json:"value"`
 	MinSpend        int64              `bson:"minSpend" json:"minSpend"`
+	MaxDiscount     int64              `bson:"maxDiscount" json:"maxDiscount"`
+	MaxUses         int                `bson:"maxUses,omitempty" json:"maxUses,omitempty"`
+	UsedCount       int                `bson:"usedCount" json:"usedCount"`
+	PerGuestLimit   int                `bson:"perGuestLimit,omitempty" json:"perGuestLimit,omitempty"`
 	QuietOnly       bool               `bson:"quietOnly" json:"quietOnly"`
 	OneTime         bool               `bson:"oneTime" json:"oneTime"`
 	Offer           string             `bson:"offer" json:"offer"`
@@ -446,9 +459,13 @@ type CouponCode struct {
 	ReservedOrderID primitive.ObjectID `bson:"reservedOrderId,omitempty" json:"reservedOrderId,omitempty"`
 	RedeemedOrderID primitive.ObjectID `bson:"redeemedOrderId,omitempty" json:"redeemedOrderId,omitempty"`
 	Discount        int64              `bson:"discount,omitempty" json:"discount,omitempty"`
+	OrderTotal      int64              `bson:"orderTotal,omitempty" json:"orderTotal,omitempty"`
+	TotalDiscount   int64              `bson:"totalDiscount,omitempty" json:"totalDiscount,omitempty"`
+	TotalRevenue    int64              `bson:"totalRevenue,omitempty" json:"totalRevenue,omitempty"`
 	ExpiresAt       time.Time          `bson:"expiresAt" json:"expiresAt"`
 	CreatedAt       time.Time          `bson:"createdAt" json:"createdAt"`
 	RedeemedAt      *time.Time         `bson:"redeemedAt,omitempty" json:"redeemedAt,omitempty"`
+	RevokedAt       *time.Time         `bson:"revokedAt,omitempty" json:"revokedAt,omitempty"`
 	Source          string             `bson:"source" json:"source"`
 }
 
@@ -495,17 +512,19 @@ type WaiterCall struct {
 }
 
 type Feedback struct {
-	ID           primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	BranchID     primitive.ObjectID `bson:"branchId" json:"branchId"`
-	OrderID      primitive.ObjectID `bson:"orderId" json:"orderId"`
-	TableLabel   string             `bson:"tableLabel" json:"tableLabel"`
-	GuestName    string             `bson:"guestName" json:"guestName"`
-	Rating       int                `bson:"rating" json:"rating"`
-	Comment      string             `bson:"comment" json:"comment"`
-	Private      bool               `bson:"private" json:"private"`
-	Status       string             `bson:"status" json:"status"`
-	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
+	ID                 primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID       primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	BranchID           primitive.ObjectID `bson:"branchId" json:"branchId"`
+	OrderID            primitive.ObjectID `bson:"orderId" json:"orderId"`
+	GuestProfileID     primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
+	TableLabel         string             `bson:"tableLabel" json:"tableLabel"`
+	GuestName          string             `bson:"guestName" json:"guestName"`
+	Rating             int                `bson:"rating" json:"rating"`
+	Comment            string             `bson:"comment" json:"comment"`
+	Private            bool               `bson:"private" json:"private"`
+	Status             string             `bson:"status" json:"status"`
+	RecoveryCouponCode string             `bson:"recoveryCouponCode,omitempty" json:"recoveryCouponCode,omitempty"`
+	CreatedAt          time.Time          `bson:"createdAt" json:"createdAt"`
 }
 
 type Campaign struct {

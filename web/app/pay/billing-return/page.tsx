@@ -11,6 +11,7 @@ export default function BillingReturnPage() {
   const [state, setState] = useState<"verifying" | "success" | "failed">("verifying");
   const [overview, setOverview] = useState<BillingOverview | null>(null);
   const [refCode, setRefCode] = useState("");
+  const [returnTo, setReturnTo] = useState("");
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -19,6 +20,15 @@ export default function BillingReturnPage() {
     const reference = params.get("reference") || params.get("trxref") || "";
     const isMock = params.get("mock") === "1";
     setRefCode(reference);
+    try {
+      const saved = sessionStorage.getItem("nibbl.billing.returnTo") || "";
+      if (saved.startsWith("/onboarding")) {
+        setReturnTo(saved);
+        sessionStorage.removeItem("nibbl.billing.returnTo");
+      }
+    } catch {
+      /* ignore */
+    }
 
     if (!reference) {
       setErr("Missing Paystack subscription reference.");
@@ -143,12 +153,22 @@ export default function BillingReturnPage() {
                   </p>
                 </div>
                 <LinkButton
-                  href={isPack ? "/dashboard/campaigns" : "/dashboard/settings#billing"}
+                  href={
+                    returnTo
+                      ? returnTo
+                      : isPack
+                        ? "/dashboard/campaigns"
+                        : "/dashboard/settings#billing"
+                  }
                   variant="primary"
                   size="lg"
                   block
                 >
-                  {isPack ? "Back to Campaigns & Messages" : "Back to Settings & Billing"}
+                  {returnTo
+                    ? "Continue restaurant setup"
+                    : isPack
+                      ? "Back to Campaigns & Messages"
+                      : "Back to Settings & Billing"}
                 </LinkButton>
               </div>
             );

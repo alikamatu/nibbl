@@ -379,11 +379,44 @@ func applySplit(order *model.Order, payment model.Payment, method, reference str
 
 func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest *model.Restaurant, method string, now time.Time) (*model.Receipt, *model.GuestProfile, error) {
 	if !order.CouponCodeID.IsZero() {
-		if _, err := s.c("coupon_codes").UpdateOne(ctx,
-			bson.M{"_id": order.CouponCodeID, "status": bson.M{"$in": []string{model.CouponReserved, model.CouponIssued}}},
-			bson.M{"$set": bson.M{"status": model.CouponRedeemed, "redeemedAt": now, "redeemedOrderId": order.ID, "discount": order.Discount}},
-		); err != nil {
-			return nil, nil, err
+		var cc model.CouponCode
+		if err := s.c("coupon_codes").FindOne(ctx, bson.M{"_id": order.CouponCodeID}).Decode(&cc); err == nil {
+			if cc.OneTime {
+				if _, err := s.c("coupon_codes").UpdateOne(ctx,
+					bson.M{"_id": order.CouponCodeID, "status": bson.M{"$in": []string{model.CouponReserved, model.CouponIssued}}},
+					bson.M{"$set": bson.M{
+						"status":          model.CouponRedeemed,
+						"redeemedAt":      now,
+						"redeemedOrderId": order.ID,
+						"discount":        order.Discount,
+						"orderTotal":      order.Total,
+						"totalDiscount":   order.Discount,
+						"totalRevenue":    order.Total,
+						"usedCount":       1,
+					}},
+				); err != nil {
+					return nil, nil, err
+				}
+			} else {
+				set := bson.M{
+					"redeemedAt":      now,
+					"redeemedOrderId": order.ID,
+					"discount":        order.Discount,
+					"orderTotal":      order.Total,
+				}
+				if cc.MaxUses > 0 && cc.UsedCount >= cc.MaxUses {
+					set["status"] = model.CouponRedeemed
+				}
+				if _, err := s.c("coupon_codes").UpdateByID(ctx, order.CouponCodeID, bson.M{
+					"$set": set,
+					"$inc": bson.M{
+						"totalDiscount": order.Discount,
+						"totalRevenue":  order.Total,
+					},
+				}); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 	}
 	var profile model.GuestProfile
@@ -465,7 +498,7 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 	if _, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set}); err != nil {
 		return nil, nil, err
 	}
-	if hasGuest && profile.Consent && model.PlanAtLeast(rest.Plan, model.PlanPro) {
+	if issued.Code != "" && hasGuest && profile.Consent && model.PlanAtLeast(rest.Plan, model.PlanPro) {
 		if err := s.scheduleWinback(ctx, *rest, profile, *order, issued, now); err != nil {
 			return nil, nil, err
 		}

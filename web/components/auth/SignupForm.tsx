@@ -26,12 +26,6 @@ const currencies: Array<[string, string]> = [
   ["GBP", "British pound (GBP)"],
 ];
 
-const planOptions: Array<[string, string]> = [
-  ["starter", "Starter — GH₵ 149/mo · 20 tables · 4 staff · 1 branch (1.5% fee)"],
-  ["growth", "Growth — GH₵ 349/mo · 70 tables · 15 staff · 3 branches (1% fee)"],
-  ["pro", "Pro — GH₵ 749/mo · 200 tables · 50 staff · 15 branches (0.75% fee)"],
-];
-
 type Form = {
   restaurantName: string;
   name: string;
@@ -39,8 +33,6 @@ type Form = {
   password: string;
   confirm: string;
   currency: string;
-  plan: "starter" | "growth" | "pro";
-  interval: "monthly" | "yearly";
   acceptTerms: boolean;
   newsletter: boolean;
 };
@@ -69,8 +61,6 @@ export function SignupForm() {
     password: "",
     confirm: "",
     currency: "GHS",
-    plan: "starter",
-    interval: "monthly",
     acceptTerms: false,
     newsletter: false,
   });
@@ -83,11 +73,19 @@ export function SignupForm() {
     const params = new URLSearchParams(window.location.search);
     const p = params.get("plan");
     const iv = params.get("interval");
-    setForm((prev) => ({
-      ...prev,
-      plan: p === "growth" || p === "pro" || p === "starter" ? p : prev.plan,
-      interval: iv === "yearly" || iv === "monthly" ? iv : prev.interval,
-    }));
+    if (p === "starter" || p === "growth" || p === "pro") {
+      try {
+        sessionStorage.setItem(
+          "nibbl.onboarding.planIntent",
+          JSON.stringify({
+            plan: p,
+            interval: iv === "yearly" ? "yearly" : "monthly",
+          })
+        );
+      } catch {
+        /* ignore storage quota errors */
+      }
+    }
   }, []);
 
   const set =
@@ -161,23 +159,6 @@ export function SignupForm() {
               onChange={(v) => setForm((f) => ({ ...f, currency: v }))}
               options={currencies.map(([value, label]) => ({ value, label }))}
               sheetTitle="Currency"
-            />
-          </UField>
-          <UField
-            label="30-day free trial plan"
-            hint="No card needed today. Switch or subscribe anytime in Settings → Billing."
-          >
-            <Select
-              name="plan"
-              value={form.plan}
-              onChange={(v) =>
-                setForm((f) => ({
-                  ...f,
-                  plan: v === "growth" || v === "pro" ? v : "starter",
-                }))
-              }
-              options={planOptions.map(([value, label]) => ({ value, label }))}
-              sheetTitle="Choose your trial plan"
             />
           </UField>
         </fieldset>
@@ -282,7 +263,7 @@ export function SignupForm() {
           ) : null}
         </div>
 
-        <Submit busy={busy}>Start 30-day free trial</Submit>
+        <Submit busy={busy}>Create account</Submit>
 
         <p className="auth-note">
           <IconInfo size={16} />

@@ -9,6 +9,7 @@ import { HoursEditor } from "@/components/brand/HoursEditor";
 import { LogoCropper, type LogoCropperHandle } from "@/components/brand/LogoCropper";
 import { errText, staffApi } from "@/components/dash/Shell";
 import { Logo } from "@/components/Logo";
+import { PlanStep } from "@/components/onboarding/PlanStep";
 import {
   MenuStep,
   StaffStep,
@@ -21,6 +22,7 @@ import {
 import { Alert, Badge, Button, Field, Input, Select, Skeleton, useToast } from "@/components/ui";
 import { IconArrowLeft, IconArrowRight, IconCheck, IconExternal } from "@/components/ui/icons";
 import { staffToken } from "@/lib/api";
+import { billingApi, type BillingInterval, type BillingOverview, type PlanId } from "@/lib/billing";
 import {
   DEFAULT_BRAND_ACCENT,
   DEFAULT_BRAND_PRIMARY,
@@ -51,6 +53,11 @@ export function OnboardingFlow() {
   const toast = useToast();
 
   const [rest, setRest] = useState<RestaurantProfile | null>(null);
+  const [billing, setBilling] = useState<BillingOverview | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<PlanId>("starter");
+  const [selectedInterval, setSelectedInterval] = useState<BillingInterval>("monthly");
+  const [pricingIntentPlan, setPricingIntentPlan] = useState<PlanId | null>(null);
+  const [subscribingNow, setSubscribingNow] = useState(false);
   const [loadErr, setLoadErr] = useState("");
   const [stepIndex, setStepIndex] = useState(0);
   const [doneScreen, setDoneScreen] = useState(false);
@@ -100,19 +107,42 @@ export function OnboardingFlow() {
 
     Promise.all([
       staffApi<{ restaurant: RestaurantProfile; role: string }>("/api/me"),
+      billingApi.get().catch(() => null),
       staffApi<CreatedTable[]>("/api/tables").catch(() => []),
       staffApi<CreatedCategory[]>("/api/categories").catch(() => []),
       staffApi<CreatedItem[]>("/api/items").catch(() => []),
       staffApi<StaffMember[]>("/api/staff").catch(() => []),
     ])
-      .then(([me, t, c, i, st]) => {
+      .then(([me, bill, t, c, i, st]) => {
         if (me.role !== "owner") {
           router.replace("/dashboard");
           return;
         }
         const r = me.restaurant;
         setRest(r);
+        if (bill) setBilling(bill);
         syncCachedRestaurant(r);
+
+        let intentPlan: PlanId | null = null;
+        let intentInterval: BillingInterval | null = null;
+        try {
+          const raw = sessionStorage.getItem("nibbl.onboarding.planIntent");
+          if (raw) {
+            const parsed = JSON.parse(raw) as { plan?: string; interval?: string };
+            if (parsed.plan === "starter" || parsed.plan === "growth" || parsed.plan === "pro") {
+              intentPlan = parsed.plan;
+            }
+            if (parsed.interval === "yearly" || parsed.interval === "monthly") {
+              intentInterval = parsed.interval;
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        if (intentPlan) setPricingIntentPlan(intentPlan);
+        const currentPlan: PlanId = r.plan === "pro" || r.plan === "growth" ? r.plan : "starter";
+        setSelectedPlan(intentPlan || currentPlan);
+        setSelectedInterval(intentInterval || bill?.billingInterval || "monthly");
         setName(r.name || "");
         setDescription(r.description || "");
         const theme = resolveBrandTheme(r);
@@ -198,6 +228,25 @@ export function OnboardingFlow() {
     setBusy(true);
     try {
       switch (step.key) {
+        case "plan": {
+          const isTrialing = !billing || billing.billingStatus === "trialing";
+          if (isTrialing) {
+            const updatedBill = await billingApi.switchTrialPlan(selectedPlan, selectedInterval);
+            setBilling(updatedBill);
+            applyRestaurant({
+              ...rest,
+              plan: updatedBill.plan,
+              messageCredits: updatedBill.usage.messageCredits,
+            });
+          }
+          try {
+            sessionStorage.removeItem("nibbl.onboarding.planIntent");
+          } catch {
+            /* ignore */
+          }
+          await advance("done");
+          break;
+        }
         case "brand": {
           if (!name.trim()) {
             setErr("Add your restaurant's name.");
@@ -325,6 +374,42 @@ export function OnboardingFlow() {
     }
   }
 
+  async function handleSubscribeNow() {
+    if (!rest) return;
+    setErr("");
+    setSubscribingNow(true);
+    try {
+      await markStep("plan", "done");
+      try {
+        sessionStorage.removeItem("nibbl.onboarding.planIntent");
+        sessionStorage.setItem("nibbl.billing.returnTo", "/onboarding?step=brand");
+      } catch {
+        /* ignore */
+      }
+      const res = await billingApi.checkout({
+        plan: selectedPlan,
+        interval: selectedInterval,
+        extraBranches: 0,
+      });
+      window.location.href = res.authorizationUrl;
+    } catch (e) {
+      setErr(errText(e));
+      setSubscribingNow(false);
+    }
+  }
+
+  async function handlePlanBumped(updated: BillingOverview) {
+    setBilling(updated);
+    setSelectedPlan(updated.plan);
+    if (rest) {
+      applyRestaurant({
+        ...rest,
+        plan: updated.plan,
+        messageCredits: updated.usage.messageCredits,
+      });
+    }
+  }
+
   async function handleSkip() {
     if (!step.skippable) return;
     setErr("");
@@ -409,6 +494,24 @@ export function OnboardingFlow() {
                 )}
               </div>
             </div>
+
+            {/* Payouts setup nudge (#6) */}
+            <div className="u-surface flex flex-wrap items-center justify-between gap-4 p-5">
+              <div className="min-w-0 flex-1">
+                <p className="label text-scan">Next step · Live payments</p>
+                <p className="mt-1 font-heading text-[18px] font-bold text-midnight">
+                  Connect your bank or Mobile Money for payouts
+                </p>
+                <p className="mt-0.5 text-[14px] leading-5 text-slate">
+                  Link a settlement account in Settings so Paystack Card and Mobile Money orders
+                  land directly in your account.
+                </p>
+              </div>
+              <Link href="/dashboard/settings#payouts" className="u-btn u-btn-dark u-btn-md">
+                <span>Connect payouts</span>
+                <IconArrowRight size={16} />
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -420,6 +523,21 @@ export function OnboardingFlow() {
   const sampleService = Math.round((sampleSubtotal * Math.max(0, toBps(servicePct) || 0)) / 10000);
   const sampleTax = Math.round((sampleSubtotal * Math.max(0, toBps(taxPct) || 0)) / 10000);
   const sampleTotal = sampleSubtotal + sampleService + sampleTax;
+  const activeStaffCount = staff.filter((m) => m.active !== false).length;
+  const recommendedPlan: PlanId =
+    tables.length > 70 || activeStaffCount > 15
+      ? "pro"
+      : tables.length > 20 || activeStaffCount > 4
+        ? "growth"
+        : pricingIntentPlan || "growth";
+  const recommendedLabel =
+    tables.length > 20 || activeStaffCount > 4
+      ? "Recommended for your size"
+      : pricingIntentPlan
+        ? "Selected from pricing"
+        : "Most popular";
+  const selectedPlanName =
+    selectedPlan === "pro" ? "Pro" : selectedPlan === "growth" ? "Growth" : "Starter";
 
   return (
     <div className="onb">
@@ -473,7 +591,20 @@ export function OnboardingFlow() {
 
             {err ? <Alert tone="error">{err}</Alert> : null}
 
-            {/* Step 1: Brand + Short description (#1 & #4) */}
+            {/* Step 1: Choose your plan */}
+            {step.key === "plan" ? (
+              <PlanStep
+                billing={billing}
+                selectedPlan={selectedPlan}
+                interval={selectedInterval}
+                recommendedPlan={recommendedPlan}
+                recommendedLabel={recommendedLabel}
+                onPlanChange={setSelectedPlan}
+                onIntervalChange={setSelectedInterval}
+              />
+            ) : null}
+
+            {/* Step 2: Brand + Short description (#1 & #4) */}
             {step.key === "brand" ? (
               <div className="grid gap-5">
                 <section className="u-surface u-surface-pad grid gap-5">
@@ -767,10 +898,18 @@ export function OnboardingFlow() {
               </div>
             ) : null}
 
-            {/* Step 7: First tables (#11) */}
-            {step.key === "tables" ? <TablesStep tables={tables} onCreated={setTables} /> : null}
+            {/* Step 8: First tables (#11) */}
+            {step.key === "tables" ? (
+              <TablesStep
+                tables={tables}
+                plan={selectedPlan}
+                canSwitchTrial={!billing || billing.billingStatus === "trialing"}
+                onPlanBumped={handlePlanBumped}
+                onCreated={setTables}
+              />
+            ) : null}
 
-            {/* Step 8: First menu items (#12) */}
+            {/* Step 9: First menu items (#12) */}
             {step.key === "menu" ? (
               <MenuStep
                 currency={rest.currency || "GHS"}
@@ -783,8 +922,16 @@ export function OnboardingFlow() {
               />
             ) : null}
 
-            {/* Step 9: Invite staff (#13) */}
-            {step.key === "staff" ? <StaffStep staff={staff} onAdded={setStaff} /> : null}
+            {/* Step 10: Invite staff (#13) */}
+            {step.key === "staff" ? (
+              <StaffStep
+                staff={staff}
+                plan={selectedPlan}
+                canSwitchTrial={!billing || billing.billingStatus === "trialing"}
+                onPlanBumped={handlePlanBumped}
+                onAdded={setStaff}
+              />
+            ) : null}
           </div>
         </main>
 
@@ -796,12 +943,31 @@ export function OnboardingFlow() {
               size="lg"
               block
               loading={busy}
+              disabled={subscribingNow}
               trailing={<IconArrowRight size={18} />}
               onClick={handleContinue}
             >
-              {stepIndex === ONBOARDING_STEPS.length - 1 ? "Finish setup" : "Save & continue"}
+              {step.key === "plan"
+                ? billing?.billingStatus === "active"
+                  ? `Continue with ${billing.planName}`
+                  : `Start 30-day free trial on ${selectedPlanName}`
+                : stepIndex === ONBOARDING_STEPS.length - 1
+                  ? "Finish setup"
+                  : "Save & continue"}
             </Button>
-            {step.skippable ? (
+            {step.key === "plan" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                block
+                loading={subscribingNow}
+                disabled={busy}
+                onClick={handleSubscribeNow}
+              >
+                Or subscribe now with Paystack ({selectedInterval})
+              </Button>
+            ) : step.skippable ? (
               <Button
                 type="button"
                 variant="ghost"

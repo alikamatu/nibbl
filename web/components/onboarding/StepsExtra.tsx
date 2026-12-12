@@ -26,6 +26,7 @@ import {
   IconTables,
   IconX,
 } from "@/components/ui/icons";
+import { billingApi, isPlanLimitError, type BillingOverview, type PlanId } from "@/lib/billing";
 import { API, money } from "@/lib/format";
 import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
 
@@ -81,9 +82,15 @@ function parseTableNames(raw: string): string[] {
 
 export function TablesStep({
   tables,
+  plan = "starter",
+  canSwitchTrial = false,
+  onPlanBumped,
   onCreated,
 }: {
   tables: CreatedTable[];
+  plan?: PlanId;
+  canSwitchTrial?: boolean;
+  onPlanBumped?: (updated: BillingOverview) => void;
   onCreated: (all: CreatedTable[]) => void;
 }) {
   const toast = useToast();
@@ -94,6 +101,8 @@ export function TablesStep({
   const [seats, setSeats] = useState(4);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [hitLimit, setHitLimit] = useState(false);
+  const [bumping, setBumping] = useState(false);
   const [downloading, setDownloading] = useState("");
 
   // Inline rename / edit state for created tables
@@ -108,6 +117,7 @@ export function TablesStep({
 
   async function createTables() {
     setErr("");
+    setHitLimit(false);
     if (mode === "custom") {
       if (parsedNames.length === 0) {
         setErr("Enter at least one table name, like Patio 1 or VIP Lounge.");
@@ -138,8 +148,27 @@ export function TablesStep({
       toast.success(`Created ${n} ${n === 1 ? "table" : "tables"} with QR cards.`);
     } catch (e) {
       setErr(errText(e));
+      if (isPlanLimitError(e)) setHitLimit(true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function bumpTrialForTables() {
+    const nextPlan: PlanId = plan === "starter" ? "growth" : "pro";
+    setBumping(true);
+    try {
+      const updated = await billingApi.switchTrialPlan(nextPlan, "monthly");
+      onPlanBumped?.(updated);
+      setErr("");
+      setHitLimit(false);
+      toast.success(
+        `Switched your 30-day free trial to ${updated.planName} (up to ${updated.usage.maxTables} tables).`
+      );
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBumping(false);
     }
   }
 
@@ -360,6 +389,24 @@ export function TablesStep({
         )}
 
         {err ? <Alert tone="error">{err}</Alert> : null}
+        {hitLimit && canSwitchTrial && plan !== "pro" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-[#f4f7ff] p-3.5 text-[13.5px]">
+            <span className="text-midnight">
+              Need more tables? Switch your free trial to{" "}
+              <strong>{plan === "starter" ? "Growth (70 tables)" : "Pro (200 tables)"}</strong> — no
+              card needed.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={bumping}
+              onClick={bumpTrialForTables}
+            >
+              Switch trial to {plan === "starter" ? "Growth" : "Pro"}
+            </Button>
+          </div>
+        ) : null}
 
         <Button
           type="button"
@@ -818,9 +865,15 @@ const roleOptions = [
 
 export function StaffStep({
   staff,
+  plan = "starter",
+  canSwitchTrial = false,
+  onPlanBumped,
   onAdded,
 }: {
   staff: StaffMember[];
+  plan?: PlanId;
+  canSwitchTrial?: boolean;
+  onPlanBumped?: (updated: BillingOverview) => void;
   onAdded: (all: StaffMember[]) => void;
 }) {
   const toast = useToast();
@@ -831,10 +884,13 @@ export function StaffStep({
   const [resendingId, setResendingId] = useState("");
   const [devLink, setDevLink] = useState<{ email: string; url: string } | null>(null);
   const [err, setErr] = useState("");
+  const [hitLimit, setHitLimit] = useState(false);
+  const [bumping, setBumping] = useState(false);
 
   async function addMember(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
+    setHitLimit(false);
     if (!name.trim() || !email.trim()) {
       setErr("Add a name and an email address.");
       return;
@@ -858,8 +914,27 @@ export function StaffStep({
       toast.success(`Invitation emailed to ${created.email}.`);
     } catch (e) {
       setErr(errText(e));
+      if (isPlanLimitError(e)) setHitLimit(true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function bumpTrialForStaff() {
+    const nextPlan: PlanId = plan === "starter" ? "growth" : "pro";
+    setBumping(true);
+    try {
+      const updated = await billingApi.switchTrialPlan(nextPlan, "monthly");
+      onPlanBumped?.(updated);
+      setErr("");
+      setHitLimit(false);
+      toast.success(
+        `Switched your 30-day free trial to ${updated.planName} (up to ${updated.usage.maxStaff} staff logins).`
+      );
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBumping(false);
     }
   }
 
@@ -920,6 +995,24 @@ export function StaffStep({
         </Field>
 
         {err ? <Alert tone="error">{err}</Alert> : null}
+        {hitLimit && canSwitchTrial && plan !== "pro" ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-[#f4f7ff] p-3.5 text-[13.5px]">
+            <span className="text-midnight">
+              Need more staff logins? Switch your free trial to{" "}
+              <strong>{plan === "starter" ? "Growth (15 staff)" : "Pro (50 staff)"}</strong> — no
+              card needed.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={bumping}
+              onClick={bumpTrialForStaff}
+            >
+              Switch trial to {plan === "starter" ? "Growth" : "Pro"}
+            </Button>
+          </div>
+        ) : null}
 
         <Button
           type="submit"

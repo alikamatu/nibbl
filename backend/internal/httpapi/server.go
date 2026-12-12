@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 		r.Patch("/cart/lines/{lineID}", s.updateLine)
 		r.Delete("/cart/lines/{lineID}", s.deleteLine)
 		r.Post("/cart/usual", s.usual)
+		r.Post("/coupons/preview", s.previewCoupon)
 		r.Post("/orders", s.place)
 		r.Get("/orders/{id}", s.guestOrder)
 		r.Post("/orders/{id}/pay", s.pay)
@@ -657,6 +658,25 @@ func (s *Server) place(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, order)
 }
 
+func (s *Server) previewCoupon(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	_ = readJSON(r, &in)
+	token := chi.URLParam(r, "token")
+	tc, err := s.Svc.TableByToken(r.Context(), token)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var gid primitive.ObjectID
+	if g := s.optionalGuest(r, tc.Restaurant.ID); g != nil {
+		gid = g.ID
+	}
+	out, err := s.Svc.PreviewCoupon(r.Context(), token, in.Code, gid)
+	s.ok(w, out, err)
+}
+
 func (s *Server) guestOrder(w http.ResponseWriter, r *http.Request) {
 	id, ok := oid(w, chi.URLParam(r, "id"))
 	if !ok {
@@ -1155,6 +1175,18 @@ func (s *Server) doneCall(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, out, err)
 }
 
+func (s *Server) couponOverview(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.CouponOverview(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) updateAutoRewards(w http.ResponseWriter, r *http.Request) {
+	var in service.AutoRewardsConfig
+	_ = readJSON(r, &in)
+	out, err := s.Svc.UpdateAutoRewards(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
 func (s *Server) listCoupons(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Svc.ListCoupons(r.Context(), s.actor(r))
 	s.ok(w, out, err)
@@ -1162,8 +1194,8 @@ func (s *Server) listCoupons(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createCoupon(w http.ResponseWriter, r *http.Request) {
 	var in service.CouponInput
-	_ = readJSON(r, &in)
 	in.Active = true
+	_ = readJSON(r, &in)
 	out, err := s.Svc.CreateCoupon(r.Context(), s.actor(r), in)
 	s.ok(w, out, err)
 }
@@ -1186,18 +1218,37 @@ func (s *Server) issueCoupon(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		GuestID string `json:"guestId"`
+		Channel string `json:"channel"`
+		Phone   string `json:"phone"`
+		Email   string `json:"email"`
+		Note    string `json:"note"`
 	}
 	_ = readJSON(r, &in)
 	var gid primitive.ObjectID
 	if in.GuestID != "" {
 		gid, _ = primitive.ObjectIDFromHex(in.GuestID)
 	}
-	out, err := s.Svc.IssueManualCode(r.Context(), s.actor(r), id, gid)
+	out, err := s.Svc.IssueManualCodeWithDelivery(r.Context(), s.actor(r), id, service.IssueCodeInput{
+		GuestID: gid,
+		Channel: in.Channel,
+		Phone:   in.Phone,
+		Email:   in.Email,
+		Note:    in.Note,
+	})
 	s.ok(w, out, err)
 }
 
 func (s *Server) listCodes(w http.ResponseWriter, r *http.Request) {
 	out, err := s.Svc.ListCouponCodes(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) revokeCouponCode(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.RevokeCouponCode(r.Context(), s.actor(r), id)
 	s.ok(w, out, err)
 }
 
@@ -1289,6 +1340,17 @@ func (s *Server) seeFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) recoverFeedback(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in service.FeedbackRecoveryInput
+	_ = readJSON(r, &in)
+	out, err := s.Svc.RecoverFeedback(r.Context(), s.actor(r), id, in)
+	s.ok(w, out, err)
 }
 
 func (s *Server) searchReceipts(w http.ResponseWriter, r *http.Request) {

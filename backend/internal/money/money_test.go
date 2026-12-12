@@ -28,3 +28,22 @@ func TestPercentDiscount(t *testing.T) {
 		t.Fatal("fixed discount capped at subtotal")
 	}
 }
+
+func TestDiscountCapped(t *testing.T) {
+	// 20% of GH₵ 500.00 (50000) is GH₵ 100.00, capped at GH₵ 50.00 (5000).
+	if got := DiscountCapped(50000, "percent", 20, 5000); got != 5000 {
+		t.Fatalf("capped percent = %d, want 5000", got)
+	}
+	// When natural discount (20% of GH₵ 100 = GH₵ 20) is below cap (GH₵ 50), keep GH₵ 20.
+	if got := DiscountCapped(10000, "percent", 20, 5000); got != 2000 {
+		t.Fatalf("below cap percent = %d, want 2000", got)
+	}
+	// Zero cap means uncapped.
+	if got := DiscountCapped(50000, "percent", 20, 0); got != 10000 {
+		t.Fatalf("uncapped percent = %d, want 10000", got)
+	}
+	// Fixed discounts ignore maxDiscount cap (already fixed).
+	if got := DiscountCapped(10000, "fixed", 3000, 1000); got != 3000 {
+		t.Fatalf("fixed discount = %d, want 3000", got)
+	}
+}

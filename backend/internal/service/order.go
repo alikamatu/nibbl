@@ -71,7 +71,7 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 	var code *model.CouponCode
 	discount := int64(0)
 	if strings.TrimSpace(couponCode) != "" {
-		code, discount, err = s.quoteCoupon(ctx, tc.Restaurant, subtotal, couponCode)
+		code, discount, err = s.quoteCouponWithGuest(ctx, tc.Restaurant, subtotal, couponCode, guestID)
 		if err != nil {
 			return model.Order{}, err
 		}
@@ -120,15 +120,32 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 		}
 		order.Number = num
 		if code != nil {
-			res, err := s.c("coupon_codes").UpdateOne(ctx,
-				bson.M{"_id": code.ID, "status": model.CouponIssued},
-				bson.M{"$set": bson.M{"status": model.CouponReserved, "reservedOrderId": order.ID}},
-			)
-			if err != nil {
-				return err
-			}
-			if res.ModifiedCount == 0 {
-				return E(409, "This coupon has already been used.")
+			if code.OneTime {
+				res, err := s.c("coupon_codes").UpdateOne(ctx,
+					bson.M{"_id": code.ID, "status": model.CouponIssued},
+					bson.M{"$set": bson.M{"status": model.CouponReserved, "reservedOrderId": order.ID}},
+				)
+				if err != nil {
+					return err
+				}
+				if res.ModifiedCount == 0 {
+					return E(409, "This coupon has already been used.")
+				}
+			} else {
+				filter := bson.M{"_id": code.ID, "status": model.CouponIssued}
+				if code.MaxUses > 0 {
+					filter["usedCount"] = bson.M{"$lt": code.MaxUses}
+				}
+				res, err := s.c("coupon_codes").UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"usedCount": 1}})
+				if err != nil {
+					return err
+				}
+				if res.ModifiedCount == 0 {
+					return E(409, "This promo code has reached its usage limit.")
+				}
+				if !code.CouponID.IsZero() {
+					_, _ = s.c("coupons").UpdateByID(ctx, code.CouponID, bson.M{"$inc": bson.M{"usedCount": 1}})
+				}
 			}
 		}
 		if _, err := s.c("orders").InsertOne(ctx, order); err != nil {
@@ -309,12 +326,28 @@ func (s *Service) cancelOrder(ctx context.Context, order model.Order) (model.Ord
 	now := s.now()
 	err := s.tx(ctx, func(ctx mongo.SessionContext) error {
 		if !order.CouponCodeID.IsZero() {
-			_, err := s.c("coupon_codes").UpdateOne(ctx,
-				bson.M{"_id": order.CouponCodeID, "status": model.CouponReserved, "reservedOrderId": order.ID},
-				bson.M{"$set": bson.M{"status": model.CouponIssued}, "$unset": bson.M{"reservedOrderId": ""}},
-			)
-			if err != nil {
-				return err
+			var cc model.CouponCode
+			if err := s.c("coupon_codes").FindOne(ctx, bson.M{"_id": order.CouponCodeID}).Decode(&cc); err == nil {
+				if cc.OneTime {
+					_, err := s.c("coupon_codes").UpdateOne(ctx,
+						bson.M{"_id": order.CouponCodeID, "status": model.CouponReserved, "reservedOrderId": order.ID},
+						bson.M{"$set": bson.M{"status": model.CouponIssued}, "$unset": bson.M{"reservedOrderId": ""}},
+					)
+					if err != nil {
+						return err
+					}
+				} else {
+					_, _ = s.c("coupon_codes").UpdateOne(ctx,
+						bson.M{"_id": order.CouponCodeID, "usedCount": bson.M{"$gt": 0}},
+						bson.M{"$inc": bson.M{"usedCount": -1}},
+					)
+					if !cc.CouponID.IsZero() {
+						_, _ = s.c("coupons").UpdateOne(ctx,
+							bson.M{"_id": cc.CouponID, "usedCount": bson.M{"$gt": 0}},
+							bson.M{"$inc": bson.M{"usedCount": -1}},
+						)
+					}
+				}
 			}
 		}
 		_, err := s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"status": model.OrderCancelled, "updatedAt": now}})
