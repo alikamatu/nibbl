@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
 import {
   Badge,
@@ -62,6 +63,7 @@ export default function CouponsPage() {
   const confirm = useConfirm();
   const { can } = useAccess();
   const fallbackCurrency = useCurrency();
+  const periodFilter = usePeriodBranch({ defaultPreset: "all" });
 
   const [data, setData] = useState<CouponOverview | null>(null);
   const [offerSheetOpen, setOfferSheetOpen] = useState(false);
@@ -73,8 +75,11 @@ export default function CouponsPage() {
   const [filter, setFilter] = useState<CodeFilter>("all");
   const [query, setQuery] = useState("");
 
+  const queryRef = useRef("");
+  queryRef.current = periodFilter.buildQuery();
+
   const load = useCallback(async () => {
-    const res = await staffApi<CouponOverview>("/api/coupons/overview");
+    const res = await staffApi<CouponOverview>(`/api/coupons/overview${queryRef.current}`);
     setData(res);
   }, []);
 
@@ -83,7 +88,7 @@ export default function CouponsPage() {
       toast.error(errText(e));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [periodFilter.fromIso, periodFilter.toIso, periodFilter.branchId]);
 
   const currency = data?.currency || fallbackCurrency;
 
@@ -181,7 +186,7 @@ export default function CouponsPage() {
     <>
       <PageHeader
         title="Coupons & Rewards"
-        description="Automatic receipt rewards, shareable promo codes, and single-use guest offers in one place."
+        description={`Automatic receipt rewards, shareable promo codes, and single-use guest offers. ${periodFilter.periodLabel} · ${periodFilter.activeBranchName}.`}
         actions={
           can("coupons.create") ? (
             <Button
@@ -196,6 +201,8 @@ export default function CouponsPage() {
           ) : null
         }
       />
+
+      <PeriodBranchBar state={periodFilter} allowAll className="mb-5" />
 
       {/* Performance Stats Strip */}
       {data ? (

@@ -259,6 +259,7 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	var outReceipt *model.Receipt
 	var rest model.Restaurant
 	var paidProfile *model.GuestProfile
+	var autoReceiptPhone string
 	justPaid := false
 	err := s.tx(ctx, func(ctx mongo.SessionContext) error {
 		var payment model.Payment
@@ -268,6 +269,9 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 		}
 		if err != nil {
 			return err
+		}
+		if payment.AutoSendReceipt && payment.MoMoPhone != "" {
+			autoReceiptPhone = payment.MoMoPhone
 		}
 		if method == "" {
 			method = payment.Method
@@ -332,8 +336,11 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	if justPaid && outReceipt != nil && paidProfile != nil {
 		s.emailGuestReceipt(ctx, rest, *paidProfile, *outReceipt)
 	}
+	if justPaid && outReceipt != nil && autoReceiptPhone != "" {
+		s.sendReceiptByPhone(ctx, rest, paidProfile, *outReceipt, autoReceiptPhone, "")
+	}
 	if outOrder.Status != model.OrderAwaitingPayment {
-		if outOrder.Status == model.OrderNew {
+		if outOrder.Status == model.OrderNew && !outOrder.TableID.IsZero() {
 			_, _ = s.c("tables").UpdateByID(ctx, outOrder.TableID, bson.M{"$set": bson.M{"status": "occupied"}})
 		}
 		s.emit(outOrder.RestaurantID, outOrder.TableID, "orders.changed", outOrder)
@@ -440,6 +447,28 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 	if err != nil {
 		return nil, nil, err
 	}
+	recAddr := rest.Address
+	recPhone := rest.Phone
+	recEmail := rest.ContactEmail
+	recBranchName := ""
+	if !order.BranchID.IsZero() {
+		var br model.Branch
+		if s.c("branches").FindOne(ctx, bson.M{"_id": order.BranchID, "restaurantId": order.RestaurantID}).Decode(&br) == nil {
+			recBranchName = br.Name
+			if strings.TrimSpace(br.Address) != "" {
+				recAddr = br.Address
+				if strings.TrimSpace(br.City) != "" && !strings.Contains(strings.ToLower(recAddr), strings.ToLower(br.City)) {
+					recAddr += ", " + br.City
+				}
+			}
+			if strings.TrimSpace(br.Phone) != "" {
+				recPhone = br.Phone
+			}
+			if strings.TrimSpace(br.Email) != "" {
+				recEmail = br.Email
+			}
+		}
+	}
 	rec := &model.Receipt{
 		ID:             primitive.NewObjectID(),
 		RestaurantID:   order.RestaurantID,
@@ -460,14 +489,17 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		Tip:            order.Tip,
 		Total:          order.Total,
 		PaymentMethod:  method,
+		CashTendered:   order.CashTendered,
+		CashChange:     order.CashChange,
 		CouponCode:     issued.Code,
 		CouponOffer:    issued.Offer,
 		CouponTerms:    issued.Terms,
 		CreatedAt:      now,
 		RestaurantName: rest.Name,
-		Address:        rest.Address,
-		Phone:          rest.Phone,
-		ContactEmail:   rest.ContactEmail,
+		BranchName:     recBranchName,
+		Address:        recAddr,
+		Phone:          recPhone,
+		ContactEmail:   recEmail,
 		Website:        rest.Website,
 		LogoURL:        rest.LogoURL,
 		LogoKey:        rest.LogoKey,

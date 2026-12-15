@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { FeedbackCard } from "@/components/guest/FeedbackCard";
 import { useGuest } from "@/components/guest/GuestFrame";
 import { computeTipCents, type TipChoice, TipSelector } from "@/components/guest/TipSelector";
 import {
@@ -16,11 +17,10 @@ import {
   Sheet,
   Skeleton,
   Stepper,
-  Textarea,
-  useToast,
 } from "@/components/ui";
-import { IconCheck, IconExternal, IconReceipt, IconStar } from "@/components/ui/icons";
+import { IconCheck, IconReceipt } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
+import type { FeedbackSubmitResponse, SavedFeedback } from "@/lib/feedback";
 import { money } from "@/lib/format";
 
 type OrderView = {
@@ -45,12 +45,12 @@ type OrderView = {
     splits: { id: string; label: string; amount: number; status: string }[];
   };
   receipt?: { number: string; couponCode?: string; couponOffer?: string; total: number } | null;
+  feedback?: SavedFeedback | null;
 };
 
 export default function OrderPage() {
   const { token, id } = useParams<{ token: string; id: string }>();
-  const { data, reload } = useGuest();
-  const toast = useToast();
+  const { data, reload, guestToken } = useGuest();
   const [view, setView] = useState<OrderView | null>(null);
   const [err, setErr] = useState("");
   const [people, setPeople] = useState(2);
@@ -60,16 +60,11 @@ export default function OrderPage() {
   const [consent, setConsent] = useState(true);
   const [code, setCode] = useState("");
   const [claimed, setClaimed] = useState("");
-  const [stars, setStars] = useState(0);
-  const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
   const [payChannel, setPayChannel] = useState<"any" | "mobile_money" | "card">("any");
   const [tipChoice, setTipChoice] = useState<TipChoice | null>(null);
   const [customTip, setCustomTip] = useState("");
   const [confirmCounterOpen, setConfirmCounterOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ message: string; googleReviewUrl?: string } | null>(
-    null
-  );
 
   async function load() {
     const v = await api<OrderView>(`/api/t/${token}/orders/${id}`);
@@ -220,19 +215,22 @@ export default function OrderPage() {
     }
   }
 
-  async function rate() {
-    setBusy("rate");
-    try {
-      const res = await api<{ message: string; googleReviewUrl?: string }>(
-        `/api/t/${token}/feedback`,
-        { method: "POST", body: JSON.stringify({ orderId: id, rating: stars, comment: note }) }
-      );
-      setFeedback(res);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "That didn't go through. Please try again.");
-    } finally {
-      setBusy("");
-    }
+  async function submitFeedback(payload: { rating: number; tags: string[]; comment: string }) {
+    const activeToken = guestToken || loadGuest(token)?.token || "";
+    const guestDisplay = data?.guest?.name || name.trim() || loadGuest(token)?.name || "";
+    const res = await api<FeedbackSubmitResponse>(`/api/t/${token}/feedback`, {
+      method: "POST",
+      token: activeToken,
+      body: JSON.stringify({
+        orderId: id,
+        rating: payload.rating,
+        tags: payload.tags,
+        comment: payload.comment,
+        guestName: guestDisplay,
+      }),
+    });
+    setView((prev) => (prev ? { ...prev, feedback: res.feedback } : prev));
+    return res;
   }
 
   if (!view)
@@ -254,6 +252,7 @@ export default function OrderPage() {
   const awaiting = o.status === "awaiting_payment";
   const paid = o.paymentStatus === "paid";
   const later = o.paymentStatus === "pay_later";
+  const partial = o.paymentStatus === "partial";
   const hasPaidSplit = o.splits?.some((s) => s.status === "paid") ?? false;
   const canAdjustTip = !paid && !later && !hasPaidSplit;
   const serverTip = o.tip || 0;
@@ -649,66 +648,14 @@ export default function OrderPage() {
         </Alert>
       ) : null}
 
-      {(paid || later) && !feedback && (
-        <section className="mt-10">
-          <h2 className="font-heading text-[26px] font-bold leading-tight tracking-tight">
-            How was everything today?
-          </h2>
-          <div role="radiogroup" aria-label="Your rating, 1 to 5" className="guest-stars mt-4">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <label key={n} className="guest-star" data-on={n <= stars || undefined}>
-                <input
-                  type="radio"
-                  name="rating"
-                  className="u-sr"
-                  value={n}
-                  checked={stars === n}
-                  onChange={() => setStars(n)}
-                  aria-label={`${n} out of 5`}
-                />
-                <IconStar size={26} />
-              </label>
-            ))}
-          </div>
-          <div className="mt-4">
-            <Field label="A note, if you like" optional srLabel>
-              <Textarea
-                placeholder="A note, if you like"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={500}
-                height={104}
-              />
-            </Field>
-          </div>
-          <Button
-            variant="dark"
-            size="lg"
-            block
-            className="mt-4"
-            disabled={!stars}
-            loading={busy === "rate"}
-            onClick={rate}
-          >
-            Send
-          </Button>
-        </section>
-      )}
-      {feedback && (
-        <div className="mt-8 grid gap-3">
-          <Alert tone="success">{feedback.message}</Alert>
-          {feedback.googleReviewUrl && (
-            <a
-              className="u-btn u-btn-white u-btn-lg u-btn-block"
-              href={feedback.googleReviewUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>Share a Google review</span>
-              <IconExternal size={18} />
-            </a>
-          )}
-        </div>
+      {(paid || later || partial) && (
+        <FeedbackCard
+          className="mt-8"
+          restaurantName={data?.restaurant.name}
+          initialFeedback={view.feedback}
+          googleReviewUrl={data?.restaurant.googleReviewUrl}
+          onSubmit={submitFeedback}
+        />
       )}
     </div>
   );

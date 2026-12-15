@@ -248,8 +248,10 @@
   gap: 8px;
 }
 .guest-star {
+  position: relative;
   display: grid;
   height: 56px;
+  border: 0;
   place-items: center;
   border-radius: 18px;
   background: var(--guest-card, #fff);
@@ -267,6 +269,7 @@
   background: rgba(242, 169, 59, 0.12);
   box-shadow: none;
 }
+.guest-star[aria-checked="true"],
 .guest-star:has(input:checked) {
   transform: scale(1.08);
 }

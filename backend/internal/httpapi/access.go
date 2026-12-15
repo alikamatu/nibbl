@@ -46,10 +46,30 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"GET", "/api/branches", self, s.branches}, // names only, for pickers
 		{"GET", "/api/permissions", self, s.permissionCatalog},
 
+		{"GET", "/api/overview", need(rbac.AnalyticsView, rbac.ReceiptsStatements), s.businessOverview},
 		{"GET", "/api/orders", need(rbac.OrdersView), s.listOrders},
+		{"GET", "/api/orders/stats", need(rbac.OrdersView), s.orderStats},
+		{"POST", "/api/pos/orders", need(rbac.OrdersServe, rbac.OrdersPrepare, rbac.OrdersPayment), s.createStaffOrder},
+		{"POST", "/api/pos/momo/otp", need(rbac.OrdersPayment), s.submitPosMoMoOTP},
+		{"POST", "/api/pos/momo/verify", need(rbac.OrdersPayment), s.verifyPosMoMo},
+		{"POST", "/api/pos/momo/simulate", need(rbac.OrdersPayment), s.simulatePosMoMo},
 		{"PATCH", "/api/orders/{id}/status", need(rbac.OrdersPrepare, rbac.OrdersServe, rbac.OrdersCancel), s.orderStatus},
+		{"POST", "/api/orders/{id}/move", need(rbac.OrdersServe, rbac.TablesUpdate), s.moveOrder},
+		{"PATCH", "/api/orders/{id}/lines/{lineID}", need(rbac.OrdersPrepare), s.toggleOrderLine},
+		{"POST", "/api/orders/{id}/recall", need(rbac.OrdersPrepare), s.recallOrder},
+		{"POST", "/api/orders/{id}/printed", need(rbac.OrdersPrepare, rbac.OrdersView), s.markOrderPrinted},
+		{"GET", "/api/orders/{id}/receipt", need(rbac.OrdersView, rbac.ReceiptsView), s.orderReceipt},
 		{"POST", "/api/orders/{id}/mark-paid", need(rbac.OrdersPayment), s.markPaid},
+		{"POST", "/api/orders/{id}/momo-prompt", need(rbac.OrdersPayment), s.startOrderMoMoPrompt},
+		{"POST", "/api/orders/{id}/settle-cash", need(rbac.OrdersPayment), s.settleOrderCash},
+		{"POST", "/api/orders/{id}/open-tab", need(rbac.OrdersServe, rbac.OrdersPayment), s.releaseOrderOpenTab},
+		{"POST", "/api/orders/{id}/send-receipt", need(rbac.ReceiptsSend, rbac.OrdersPayment), s.sendOrderReceiptPhone},
 		{"POST", "/api/orders/{id}/cancel", need(rbac.OrdersCancel), s.cancelOrder},
+		{"PUT", "/api/kitchen/settings", need(rbac.SettingsUpdate, rbac.OrdersPrepare), s.updateKitchenSettings},
+
+		{"GET", "/api/floor", need(rbac.OrdersView, rbac.TablesView), s.floorSnapshot},
+		{"PUT", "/api/floor/layout", need(rbac.TablesUpdate), s.saveFloorLayout},
+		{"POST", "/api/tables/merge", need(rbac.OrdersServe, rbac.TablesUpdate), s.mergeTables},
 
 		{"GET", "/api/calls", need(rbac.CallsView), s.listCalls},
 		{"POST", "/api/calls/{id}/ack", need(rbac.CallsUpdate), s.ackCall},
@@ -66,14 +86,18 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"POST", "/api/receipts/{id}/resend", need(rbac.ReceiptsSend), s.resend},
 		{"GET", "/api/statements", need(rbac.ReceiptsStatements), s.statement},
 
-		{"GET", "/api/categories", need(rbac.MenuView), s.listCategories},
+		{"GET", "/api/categories", need(rbac.MenuView, rbac.MenuAvailability), s.listCategories},
 		{"POST", "/api/categories", need(rbac.MenuCreate), s.saveCategory},
 		{"PATCH", "/api/categories/{id}", need(rbac.MenuUpdate), s.saveCategory},
 		{"DELETE", "/api/categories/{id}", need(rbac.MenuDelete), s.deleteCategory},
-		{"GET", "/api/items", need(rbac.MenuView), s.listItems},
+		{"GET", "/api/items", need(rbac.MenuView, rbac.MenuAvailability), s.listItems},
 		{"POST", "/api/items", need(rbac.MenuCreate), s.saveItem},
 		{"PATCH", "/api/items/{id}", need(rbac.MenuUpdate), s.saveItem},
 		{"PUT", "/api/items/{id}/availability", need(rbac.MenuAvailability, rbac.MenuUpdate), s.itemAvailability},
+		{"PUT", "/api/items/{id}/stock", need(rbac.MenuAvailability, rbac.MenuUpdate), s.adjustItemStock},
+		{"GET", "/api/menu/control", need(rbac.MenuView, rbac.MenuAvailability), s.getMenuControl},
+		{"PUT", "/api/menu/control", need(rbac.MenuUpdate), s.updateMenuControl},
+		{"POST", "/api/menu/stock/reset", need(rbac.MenuAvailability, rbac.MenuUpdate), s.resetMenuStock},
 		{"POST", "/api/items/{id}/photo", need(rbac.MenuUpdate), s.itemPhoto},
 		{"POST", "/api/items/{id}/photos", need(rbac.MenuUpdate), s.addItemPhoto},
 		{"DELETE", "/api/items/{id}/photos/{photoID}", need(rbac.MenuDelete), s.deleteItemPhoto},
@@ -100,12 +124,14 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"GET", "/api/messages", need(rbac.CampaignsView), s.messages},
 		{"GET", "/api/messages/summary", need(rbac.CampaignsView, rbac.SettingsView), s.messagesSummary},
 		{"GET", "/api/feedback", need(rbac.FeedbackView), s.listFeedback},
+		{"PATCH", "/api/feedback/{id}", need(rbac.FeedbackUpdate), s.updateFeedback},
 		{"POST", "/api/feedback/{id}/seen", need(rbac.FeedbackUpdate), s.seeFeedback},
 		{"POST", "/api/feedback/{id}/recover", need(rbac.FeedbackUpdate, rbac.CouponsIssue), s.recoverFeedback},
 		{"GET", "/api/analytics", need(rbac.AnalyticsView), s.analytics},
 
 		{"POST", "/api/branches", need(rbac.BranchesCreate), s.saveBranch},
 		{"PATCH", "/api/branches/{id}", need(rbac.BranchesUpdate), s.saveBranch},
+		{"DELETE", "/api/branches/{id}", need(rbac.BranchesUpdate), s.deleteBranch},
 
 		{"GET", "/api/staff", need(rbac.StaffView), s.listStaff},
 		{"POST", "/api/staff", need(rbac.StaffCreate), s.saveStaff},
@@ -197,6 +223,8 @@ func wsAllowed(a service.Actor, eventType string) bool {
 		return a.Can(rbac.CallsView)
 	case "feedback.created":
 		return a.Can(rbac.FeedbackView)
+	case "menu.changed":
+		return a.Can(rbac.MenuView) || a.Can(rbac.MenuAvailability) || a.Can(rbac.OrdersView)
 	default:
 		return false // guest-only or unknown events never reach staff
 	}

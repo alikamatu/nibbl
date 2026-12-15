@@ -11,6 +11,7 @@ import {
   IconCalls,
   IconChart,
   IconChat,
+  IconKitchen,
   IconLogout,
   IconMegaphone,
   IconMenuBook,
@@ -29,26 +30,29 @@ import {
 } from "@/components/ui/icons";
 import { api, staffToken } from "@/lib/api";
 import { saveAccess, useAccess } from "@/lib/rbac";
-import { syncCachedRestaurant, type RestaurantProfile } from "@/lib/profile";
+import { syncCachedRestaurant, type DayHours, type RestaurantProfile } from "@/lib/profile";
 import "./dash.css";
 
 export type Profile = {
   token: string;
-  staff: { role: string; name: string; email?: string };
+  staff: { role: string; name: string; email?: string; branchId?: string };
   restaurant: {
     id: string;
     name: string;
     plan: string;
     currency?: string;
     logoUrl?: string;
+    timezone?: string;
+    hours?: DayHours[];
   };
 };
 
-/** perm is what opening the tab needs (null: everyone); plan is the plan it's part of. */
+/** perm is what opening the tab needs (null: everyone); anyPerms allows any listed permission; plan is the plan it's part of. */
 type NavLink = {
   href: string;
   label: string;
   perm: string | null;
+  anyPerms?: string[];
   plan?: "growth" | "pro";
   icon: ComponentType<{ size?: number }>;
 };
@@ -57,7 +61,16 @@ const groups: { title: string; links: NavLink[] }[] = [
   {
     title: "Service",
     links: [
+      {
+        href: "/dashboard/overview",
+        label: "Overview",
+        perm: null,
+        anyPerms: ["analytics.view", "receipts.statements"],
+        icon: IconChart,
+      },
       { href: "/dashboard", label: "Orders", perm: "orders.view", icon: IconOrders },
+      { href: "/dashboard/floor", label: "Floor & POS", perm: "orders.view", icon: IconTables },
+      { href: "/kitchen", label: "Kitchen Display", perm: "orders.view", icon: IconKitchen },
       { href: "/dashboard/calls", label: "Calls", perm: "calls.view", icon: IconCalls },
       { href: "/dashboard/tables", label: "Tables", perm: "tables.view", icon: IconTables },
       { href: "/dashboard/receipts", label: "Receipts", perm: "receipts.view", icon: IconReceipt },
@@ -106,8 +119,8 @@ const groups: { title: string; links: NavLink[] }[] = [
 /** The order bottom tabs are picked in; the rest live under More. */
 const tabPriority = [
   "/dashboard",
+  "/dashboard/floor",
   "/dashboard/calls",
-  "/dashboard/tables",
   "/dashboard/menu",
   "/dashboard/receipts",
 ];
@@ -163,7 +176,7 @@ export function Shell({ children }: { children: ReactNode }) {
     // Keep the venue avatar, logo, name, and plan synced with the backend.
     staffApi<{
       restaurant: RestaurantProfile;
-      staff?: { emailVerified?: boolean };
+      staff?: { emailVerified?: boolean; branchId?: string };
       role?: string;
       roleName?: string;
       permissions?: string[];
@@ -176,7 +189,12 @@ export function Shell({ children }: { children: ReactNode }) {
         }
         syncCachedRestaurant(me.restaurant);
         // Access can change at any time: the server's answer wins.
-        saveAccess({ permissions: me.permissions ?? [], roleName: me.roleName, role: me.role });
+        saveAccess({
+          permissions: me.permissions ?? [],
+          roleName: me.roleName,
+          role: me.role,
+          branchId: me.staff?.branchId ?? "",
+        });
       })
       .catch(() => {
         /* non-blocking */
@@ -203,19 +221,29 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   const perms = access.permissions;
+  const isOwner = access.isOwner;
   const allowed = useMemo(() => {
-    const allow = (l: NavLink) =>
-      (l.perm === null || perms.includes(l.perm)) &&
-      (!l.plan || rank >= (l.plan === "pro" ? 3 : 2));
+    const hasLinkPerm = (l: NavLink) => {
+      if (l.anyPerms && l.anyPerms.length > 0) {
+        return isOwner || l.anyPerms.some((p) => perms.includes(p));
+      }
+      return l.perm === null || perms.includes(l.perm);
+    };
+    const allow = (l: NavLink) => hasLinkPerm(l) && (!l.plan || rank >= (l.plan === "pro" ? 3 : 2));
     return groups
       .map((g) => ({ ...g, links: g.links.filter(allow) }))
       .filter((g) => g.links.length);
-  }, [perms, rank]);
+  }, [perms, isOwner, rank]);
 
   // A page the person can't open shows why instead of failing request by request.
   // Plan limits are left to each page, which explains the upgrade.
   const section = sectionFor(path);
-  const blocked = access.ready && !!section?.perm && !perms.includes(section.perm);
+  const blocked =
+    access.ready &&
+    !!section &&
+    (section.anyPerms?.length
+      ? !isOwner && !section.anyPerms.some((p) => perms.includes(p))
+      : !!section.perm && !perms.includes(section.perm));
   const home = allowed.flatMap((g) => g.links)[0]?.href;
   useEffect(() => {
     // The Orders board is the default landing page; send people without it to their first tab.

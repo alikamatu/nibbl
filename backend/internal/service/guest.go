@@ -338,6 +338,16 @@ func (s *Service) linkGuestToOrder(ctx context.Context, rest model.Restaurant, p
 			s.emailGuestReceipt(ctx, rest, *profile, rec)
 		}
 	}
+
+	// Also backfill any feedback already submitted for this order so recovery coupons can reach the guest.
+	fbSet := bson.M{"guestProfileId": profile.ID}
+	if profile.Name != "" {
+		fbSet["guestName"] = profile.Name
+	}
+	_, _ = s.c("feedback").UpdateMany(ctx,
+		bson.M{"orderId": orderID, "restaurantId": rest.ID, "guestProfileId": unlinked},
+		bson.M{"$set": fbSet},
+	)
 }
 
 // RegisterGuest creates or updates a guest profile from the menu, checkout, or
@@ -405,42 +415,225 @@ func (s *Service) VerifyOTP(ctx context.Context, token string, in VerifyInput) (
 	return RecogniseResult{Known: true, Token: signed, Guest: view}, err
 }
 
+var allowedFeedbackTags = map[string]bool{
+	"food":       true,
+	"service":    true,
+	"wait_time":  true,
+	"atmosphere": true,
+	"value":      true,
+}
+
+// CleanFeedbackTags filters and deduplicates feedback tags against the known list.
+func CleanFeedbackTags(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, t := range raw {
+		k := strings.ToLower(strings.TrimSpace(t))
+		if allowedFeedbackTags[k] && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+type FeedbackInput struct {
+	OrderID   primitive.ObjectID
+	GuestID   primitive.ObjectID
+	GuestName string
+	Rating    int
+	Tags      []string
+	Comment   string
+}
+
 type FeedbackResult struct {
-	Private         bool   `json:"private"`
-	Message         string `json:"message"`
-	GoogleReviewURL string `json:"googleReviewUrl,omitempty"`
+	Feedback        model.Feedback `json:"feedback"`
+	Private         bool           `json:"private"`
+	Message         string         `json:"message"`
+	GoogleReviewURL string         `json:"googleReviewUrl,omitempty"`
 }
 
 func (s *Service) LeaveFeedback(ctx context.Context, token string, orderID primitive.ObjectID, rating int, comment string) (FeedbackResult, error) {
+	return s.LeaveFeedbackWithInput(ctx, token, FeedbackInput{
+		OrderID: orderID,
+		Rating:  rating,
+		Comment: comment,
+	})
+}
+
+func (s *Service) LeaveFeedbackWithInput(ctx context.Context, token string, in FeedbackInput) (FeedbackResult, error) {
 	tc, err := s.TableByToken(ctx, token)
 	if err != nil {
 		return FeedbackResult{}, err
 	}
-	if rating < 1 || rating > 5 {
-		return FeedbackResult{}, E(400, "Choose a rating from 1 to 5.")
-	}
 	var order model.Order
-	err = s.c("orders").FindOne(ctx, bson.M{"_id": orderID, "restaurantId": tc.Restaurant.ID}).Decode(&order)
+	err = s.c("orders").FindOne(ctx, bson.M{"_id": in.OrderID, "restaurantId": tc.Restaurant.ID}).Decode(&order)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return FeedbackResult{}, E(404, "We couldn't find that order.")
 	}
 	if err != nil {
 		return FeedbackResult{}, err
 	}
-	low := rating <= 3
-	doc := model.Feedback{
-		ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, BranchID: tc.Branch.ID,
-		OrderID: order.ID, GuestProfileID: order.GuestProfileID, TableLabel: order.TableLabel, GuestName: order.GuestName,
-		Rating: rating, Comment: comment, Private: low, Status: "open", CreatedAt: s.now(),
+	return s.saveOrderFeedback(ctx, tc.Restaurant, order, in)
+}
+
+func (s *Service) GetOrderFeedback(ctx context.Context, restID, orderID primitive.ObjectID) *model.Feedback {
+	if orderID.IsZero() {
+		return nil
 	}
-	if _, err := s.c("feedback").InsertOne(ctx, doc); err != nil {
+	var fb model.Feedback
+	if err := s.c("feedback").FindOne(ctx, bson.M{"restaurantId": restID, "orderId": orderID}).Decode(&fb); err != nil {
+		return nil
+	}
+	fb.Normalize()
+	return &fb
+}
+
+func (s *Service) GetReceiptFeedback(ctx context.Context, receiptNumber string) (model.Receipt, *model.Feedback, string, error) {
+	rec, err := s.ReceiptByNumber(ctx, receiptNumber)
+	if err != nil {
+		return model.Receipt{}, nil, "", err
+	}
+	rest, err := s.restaurant(ctx, rec.RestaurantID)
+	if err != nil {
+		return rec, nil, "", err
+	}
+	fb := s.GetOrderFeedback(ctx, rec.RestaurantID, rec.OrderID)
+	return rec, fb, rest.GoogleReviewURL, nil
+}
+
+func (s *Service) LeaveFeedbackByReceipt(ctx context.Context, receiptNumber string, in FeedbackInput) (FeedbackResult, error) {
+	rec, err := s.ReceiptByNumber(ctx, receiptNumber)
+	if err != nil {
 		return FeedbackResult{}, err
 	}
-	s.emit(tc.Restaurant.ID, tc.Table.ID, "feedback.created", doc)
-	if low {
-		return FeedbackResult{Private: true, Message: "Sorry it wasn't right. We've let the manager know so they can make it right."}, nil
+	rest, err := s.restaurant(ctx, rec.RestaurantID)
+	if err != nil {
+		return FeedbackResult{}, err
 	}
-	return FeedbackResult{Private: false, Message: "Glad you enjoyed it! Would you share that in a Google review?", GoogleReviewURL: tc.Restaurant.GoogleReviewURL}, nil
+	var order model.Order
+	err = s.c("orders").FindOne(ctx, bson.M{"_id": rec.OrderID, "restaurantId": rest.ID}).Decode(&order)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// Fall back to receipt metadata if order document is missing.
+		order = model.Order{
+			ID:             rec.OrderID,
+			RestaurantID:   rec.RestaurantID,
+			BranchID:       rec.BranchID,
+			Number:         rec.Number,
+			TableLabel:     rec.TableLabel,
+			GuestProfileID: rec.GuestProfileID,
+			GuestName:      rec.GuestName,
+		}
+	} else if err != nil {
+		return FeedbackResult{}, err
+	}
+	return s.saveOrderFeedback(ctx, rest, order, in)
+}
+
+func (s *Service) saveOrderFeedback(ctx context.Context, rest model.Restaurant, order model.Order, in FeedbackInput) (FeedbackResult, error) {
+	if in.Rating < 1 || in.Rating > 5 {
+		return FeedbackResult{}, E(400, "Choose a rating from 1 to 5.")
+	}
+	comment := strings.TrimSpace(in.Comment)
+	if len(comment) > 1000 {
+		comment = comment[:1000]
+	}
+	tags := CleanFeedbackTags(in.Tags)
+
+	guestID := order.GuestProfileID
+	guestName := strings.TrimSpace(order.GuestName)
+	if guestID.IsZero() && !in.GuestID.IsZero() {
+		var p model.GuestProfile
+		if err := s.c("guest_profiles").FindOne(ctx, bson.M{"_id": in.GuestID, "restaurantId": rest.ID}).Decode(&p); err == nil {
+			guestID = p.ID
+			if guestName == "" {
+				guestName = p.Name
+			}
+		}
+	}
+	if guestName == "" {
+		guestName = strings.TrimSpace(in.GuestName)
+	}
+
+	now := s.now()
+	low := in.Rating <= 3
+
+	// Upsert one feedback record per order so reloads show the saved rating and guests can edit without creating duplicates.
+	var existing model.Feedback
+	err := s.c("feedback").FindOne(ctx, bson.M{"restaurantId": rest.ID, "orderId": order.ID}).Decode(&existing)
+	var doc model.Feedback
+	if err == nil {
+		existing.Rating = in.Rating
+		existing.Tags = tags
+		existing.Comment = comment
+		existing.Private = low
+		existing.UpdatedAt = &now
+		if existing.OrderNumber == "" && order.Number != "" {
+			existing.OrderNumber = order.Number
+		}
+		if existing.GuestProfileID.IsZero() && !guestID.IsZero() {
+			existing.GuestProfileID = guestID
+		}
+		if existing.GuestName == "" && guestName != "" {
+			existing.GuestName = guestName
+		}
+		if low && existing.Status == "seen" && existing.RecoveryCouponCode == "" {
+			existing.Status = "open"
+		}
+		_, uerr := s.c("feedback").UpdateByID(ctx, existing.ID, bson.M{"$set": bson.M{
+			"rating":         existing.Rating,
+			"tags":           existing.Tags,
+			"comment":        existing.Comment,
+			"private":        existing.Private,
+			"status":         existing.Status,
+			"orderNumber":    existing.OrderNumber,
+			"guestProfileId": existing.GuestProfileID,
+			"guestName":      existing.GuestName,
+			"updatedAt":      now,
+		}})
+		if uerr != nil {
+			return FeedbackResult{}, uerr
+		}
+		doc = existing
+	} else if errors.Is(err, mongo.ErrNoDocuments) {
+		doc = model.Feedback{
+			ID:             primitive.NewObjectID(),
+			RestaurantID:   rest.ID,
+			BranchID:       order.BranchID,
+			OrderID:        order.ID,
+			OrderNumber:    order.Number,
+			GuestProfileID: guestID,
+			TableLabel:     order.TableLabel,
+			GuestName:      guestName,
+			Rating:         in.Rating,
+			Tags:           tags,
+			Comment:        comment,
+			Private:        low,
+			Status:         "open",
+			CreatedAt:      now,
+		}
+		if _, ierr := s.c("feedback").InsertOne(ctx, doc); ierr != nil {
+			return FeedbackResult{}, ierr
+		}
+	} else {
+		return FeedbackResult{}, err
+	}
+
+	doc.Normalize()
+	s.emit(rest.ID, order.TableID, "feedback.created", doc)
+	if low {
+		return FeedbackResult{
+			Feedback: doc,
+			Private:  true,
+			Message:  "Sorry it wasn't right. We've alerted the manager right away so they can make it right.",
+		}, nil
+	}
+	return FeedbackResult{
+		Feedback:        doc,
+		Private:         false,
+		Message:         "Glad you enjoyed it! Would you share that in a Google review?",
+		GoogleReviewURL: rest.GoogleReviewURL,
+	}, nil
 }
 
 func (s *Service) CallWaiter(ctx context.Context, token, reason string) (model.WaiterCall, string, error) {
@@ -475,38 +668,81 @@ func (s *Service) CallWaiter(ctx context.Context, token, reason string) (model.W
 type CallQueue struct {
 	Calls                  []model.WaiterCall `json:"calls"`
 	AverageResponseSeconds int                `json:"averageResponseSeconds"`
+	TotalCalls             int                `json:"totalCalls"`
+	OpenCalls              int                `json:"openCalls"`
+	ByReason               map[string]int     `json:"byReason"`
 }
 
 func (s *Service) ListCalls(ctx context.Context, actor Actor) (CallQueue, error) {
+	return s.ListCallsFiltered(ctx, actor, primitive.NilObjectID, time.Time{}, time.Time{})
+}
+
+func (s *Service) ListCallsFiltered(ctx context.Context, actor Actor, branchID primitive.ObjectID, from, to time.Time) (CallQueue, error) {
 	if err := actor.Need(rbac.CallsView); err != nil {
 		return CallQueue{}, err
 	}
+	effectiveBranch := actor.Branch(branchID)
 	filter := bson.M{"restaurantId": actor.RestaurantID}
-	if b := actor.Branch(primitive.NilObjectID); !b.IsZero() {
-		filter["branchId"] = b
+	if !effectiveBranch.IsZero() {
+		filter["branchId"] = effectiveBranch
 	}
-	cur, err := s.c("waiter_calls").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(100))
+	if !from.IsZero() || !to.IsZero() {
+		rng := bson.M{}
+		if !from.IsZero() {
+			rng["$gte"] = from
+		}
+		if !to.IsZero() {
+			rng["$lt"] = to
+		}
+		filter["createdAt"] = rng
+	}
+	cur, err := s.c("waiter_calls").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(250))
 	if err != nil {
 		return CallQueue{}, err
 	}
 	defer cur.Close(ctx)
-	q := CallQueue{Calls: []model.WaiterCall{}}
+	q := CallQueue{
+		Calls:    []model.WaiterCall{},
+		ByReason: map[string]int{},
+	}
 	for cur.Next(ctx) {
 		var c model.WaiterCall
 		if err := cur.Decode(&c); err != nil {
 			return CallQueue{}, err
 		}
 		q.Calls = append(q.Calls, c)
+		q.TotalCalls++
+		if c.Status == model.CallOpen || c.Status == model.CallAck {
+			q.OpenCalls++
+		}
+		if c.Reason != "" {
+			q.ByReason[c.Reason]++
+		}
 	}
 	var agg []struct {
 		Avg float64 `bson:"avg"`
 	}
+	aggMatch := bson.M{
+		"restaurantId":    actor.RestaurantID,
+		"responseSeconds": bson.M{"$gte": 0},
+	}
+	if !effectiveBranch.IsZero() {
+		aggMatch["branchId"] = effectiveBranch
+	}
+	if !from.IsZero() || !to.IsZero() {
+		rng := bson.M{}
+		if !from.IsZero() {
+			rng["$gte"] = from
+		}
+		if !to.IsZero() {
+			rng["$lt"] = to
+		}
+		aggMatch["createdAt"] = rng
+	} else {
+		aggMatch["createdAt"] = bson.M{"$gte": s.now().Add(-7 * 24 * time.Hour)}
+	}
 	pipe, err := s.c("waiter_calls").Aggregate(ctx, mongo.Pipeline{
-		bson.D{{Key: "$match", Value: bson.M{
-			"restaurantId":    actor.RestaurantID,
-			"responseSeconds": bson.M{"$gte": 0},
-			"createdAt":       bson.M{"$gte": s.now().Add(-7 * 24 * time.Hour)},
-		}}},
+		bson.D{{Key: "$match", Value: aggMatch}},
 		bson.D{{Key: "$group", Value: bson.M{"_id": nil, "avg": bson.M{"$avg": "$responseSeconds"}}}},
 	})
 	if err == nil {

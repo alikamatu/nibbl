@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,10 +38,91 @@ func effectiveTags(p model.GuestProfile, now time.Time) []string {
 }
 
 func (s *Service) ListCustomers(ctx context.Context, actor Actor, q, tag string) ([]model.GuestProfile, error) {
+	return s.ListCustomersFiltered(ctx, actor, q, tag, "", primitive.NilObjectID, time.Time{}, time.Time{})
+}
+
+func (s *Service) ListCustomersFiltered(ctx context.Context, actor Actor, q, tag, sortBy string, branchID primitive.ObjectID, from, to time.Time) ([]model.GuestProfile, error) {
 	if err := actor.Need(rbac.CustomersView); err != nil {
 		return nil, err
 	}
-	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"restaurantId": actor.RestaurantID},
+	effectiveBranch := actor.Branch(branchID)
+	hasOrderScope := !effectiveBranch.IsZero() || !from.IsZero() || !to.IsZero()
+
+	type guestScopeAgg struct {
+		visits int
+		spend  int64
+		last   time.Time
+	}
+	scopedGuests := map[primitive.ObjectID]*guestScopeAgg{}
+	if hasOrderScope {
+		ordFilter := bson.M{
+			"restaurantId":   actor.RestaurantID,
+			"guestProfileId": bson.M{"$ne": primitive.NilObjectID},
+			"status":         bson.M{"$ne": model.OrderCancelled},
+		}
+		if !effectiveBranch.IsZero() {
+			ordFilter["branchId"] = effectiveBranch
+		}
+		if !from.IsZero() || !to.IsZero() {
+			rng := bson.M{}
+			if !from.IsZero() {
+				rng["$gte"] = from
+			}
+			if !to.IsZero() {
+				rng["$lt"] = to
+			}
+			ordFilter["createdAt"] = rng
+		}
+		ordCur, err := s.c("orders").Find(ctx, ordFilter, options.Find().SetProjection(bson.M{
+			"guestProfileId": 1, "paymentStatus": 1, "total": 1, "createdAt": 1,
+		}))
+		if err != nil {
+			return nil, err
+		}
+		defer ordCur.Close(ctx)
+		for ordCur.Next(ctx) {
+			var row struct {
+				GuestProfileID primitive.ObjectID `bson:"guestProfileId"`
+				PaymentStatus  string             `bson:"paymentStatus"`
+				Total          int64              `bson:"total"`
+				CreatedAt      time.Time          `bson:"createdAt"`
+			}
+			if err := ordCur.Decode(&row); err != nil {
+				return nil, err
+			}
+			if row.GuestProfileID.IsZero() {
+				continue
+			}
+			agg := scopedGuests[row.GuestProfileID]
+			if agg == nil {
+				agg = &guestScopeAgg{}
+				scopedGuests[row.GuestProfileID] = agg
+			}
+			agg.visits++
+			if row.PaymentStatus == model.PayPaid {
+				agg.spend += row.Total
+			}
+			if row.CreatedAt.After(agg.last) {
+				agg.last = row.CreatedAt
+			}
+		}
+		if err := ordCur.Err(); err != nil {
+			return nil, err
+		}
+		if len(scopedGuests) == 0 {
+			return []model.GuestProfile{}, nil
+		}
+	}
+
+	profileFilter := bson.M{"restaurantId": actor.RestaurantID}
+	if hasOrderScope {
+		ids := make([]primitive.ObjectID, 0, len(scopedGuests))
+		for id := range scopedGuests {
+			ids = append(ids, id)
+		}
+		profileFilter["_id"] = bson.M{"$in": ids}
+	}
+	cur, err := s.c("guest_profiles").Find(ctx, profileFilter,
 		options.Find().SetSort(bson.D{{Key: "lastVisit", Value: -1}, {Key: "createdAt", Value: -1}}))
 	if err != nil {
 		return nil, err
@@ -53,6 +135,16 @@ func (s *Service) ListCustomers(ctx context.Context, actor Actor, q, tag string)
 		var p model.GuestProfile
 		if err := cur.Decode(&p); err != nil {
 			return nil, err
+		}
+		if hasOrderScope {
+			if agg := scopedGuests[p.ID]; agg != nil {
+				p.VisitCount = agg.visits
+				p.TotalSpend = agg.spend
+				if !agg.last.IsZero() {
+					t := agg.last
+					p.LastVisit = &t
+				}
+			}
 		}
 		p.Tags = effectiveTags(p, now)
 		p.Normalize()
@@ -67,7 +159,38 @@ func (s *Service) ListCustomers(ctx context.Context, actor Actor, q, tag string)
 		}
 		out = append(out, p)
 	}
-	return out, cur.Err()
+	if err := cur.Err(); err != nil {
+		return nil, err
+	}
+	switch strings.ToLower(strings.TrimSpace(sortBy)) {
+	case "spend":
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].TotalSpend != out[j].TotalSpend {
+				return out[i].TotalSpend > out[j].TotalSpend
+			}
+			return out[i].VisitCount > out[j].VisitCount
+		})
+	case "visits":
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].VisitCount != out[j].VisitCount {
+				return out[i].VisitCount > out[j].VisitCount
+			}
+			return out[i].TotalSpend > out[j].TotalSpend
+		})
+	default:
+		sort.Slice(out, func(i, j int) bool {
+			ti := out[i].CreatedAt
+			if out[i].LastVisit != nil {
+				ti = *out[i].LastVisit
+			}
+			tj := out[j].CreatedAt
+			if out[j].LastVisit != nil {
+				tj = *out[j].LastVisit
+			}
+			return ti.After(tj)
+		})
+	}
+	return out, nil
 }
 
 func hasTag(tags []string, want string) bool {
@@ -280,33 +403,16 @@ func (s *Service) Unsubscribe(ctx context.Context, token string) error {
 }
 
 func (s *Service) ListFeedback(ctx context.Context, actor Actor) ([]model.Feedback, error) {
+	return s.ListFeedbackFiltered(ctx, actor, primitive.NilObjectID, time.Time{}, time.Time{})
+}
+
+func (s *Service) ListFeedbackFiltered(ctx context.Context, actor Actor, branchID primitive.ObjectID, from, to time.Time) ([]model.Feedback, error) {
 	if err := actor.Need(rbac.FeedbackView); err != nil {
 		return nil, err
 	}
-	return listAll[model.Feedback](ctx, s.c("feedback"), bson.M{"restaurantId": actor.RestaurantID})
-}
-
-func (s *Service) SeeFeedback(ctx context.Context, actor Actor, id primitive.ObjectID) error {
-	if err := actor.Need(rbac.FeedbackUpdate); err != nil {
-		return err
-	}
-	res, err := s.c("feedback").UpdateOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}, bson.M{"$set": bson.M{"status": "seen"}})
-	if err != nil {
-		return err
-	}
-	if res.MatchedCount == 0 {
-		return E(404, "We couldn't find that note.")
-	}
-	return nil
-}
-
-func (s *Service) SearchReceipts(ctx context.Context, actor Actor, q, table string, from, to time.Time) ([]model.Receipt, error) {
-	if err := actor.Need(rbac.ReceiptsView); err != nil {
-		return nil, err
-	}
 	filter := bson.M{"restaurantId": actor.RestaurantID}
-	if table != "" {
-		filter["tableLabel"] = table
+	if b := actor.Branch(branchID); !b.IsZero() {
+		filter["branchId"] = b
 	}
 	if !from.IsZero() || !to.IsZero() {
 		rng := bson.M{}
@@ -318,7 +424,107 @@ func (s *Service) SearchReceipts(ctx context.Context, actor Actor, q, table stri
 		}
 		filter["createdAt"] = rng
 	}
-	recs, err := listAll[model.Receipt](ctx, s.c("receipts"), filter)
+	rows, err := listAll[model.Feedback](ctx, s.c("feedback"), filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}))
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Normalize()
+	}
+	return rows, nil
+}
+
+func (s *Service) SeeFeedback(ctx context.Context, actor Actor, id primitive.ObjectID) error {
+	if err := actor.Need(rbac.FeedbackUpdate); err != nil {
+		return err
+	}
+	now := s.now()
+	res, err := s.c("feedback").UpdateOne(ctx,
+		bson.M{"_id": id, "restaurantId": actor.RestaurantID},
+		bson.M{"$set": bson.M{"status": "seen", "resolvedAt": now, "updatedAt": now}},
+	)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return E(404, "We couldn't find that note.")
+	}
+	return nil
+}
+
+type FeedbackPatchInput struct {
+	Status    string `json:"status"`    // "seen" or "open" (optional)
+	StaffNote string `json:"staffNote"` // internal manager note
+}
+
+func (s *Service) UpdateFeedback(ctx context.Context, actor Actor, id primitive.ObjectID, in FeedbackPatchInput) (model.Feedback, error) {
+	if err := actor.Need(rbac.FeedbackUpdate); err != nil {
+		return model.Feedback{}, err
+	}
+	var doc model.Feedback
+	err := s.c("feedback").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return doc, E(404, "We couldn't find that note.")
+	}
+	if err != nil {
+		return doc, err
+	}
+	now := s.now()
+	note := strings.TrimSpace(in.StaffNote)
+	if len(note) > 600 {
+		note = note[:600]
+	}
+	doc.StaffNote = note
+	doc.UpdatedAt = &now
+	set := bson.M{"staffNote": note, "updatedAt": now}
+	if in.Status == "seen" || in.Status == "open" {
+		doc.Status = in.Status
+		set["status"] = in.Status
+		if in.Status == "seen" {
+			doc.ResolvedAt = &now
+			set["resolvedAt"] = now
+		}
+	}
+	if _, err := s.c("feedback").UpdateByID(ctx, doc.ID, bson.M{"$set": set}); err != nil {
+		return doc, err
+	}
+	doc.Normalize()
+	return doc, nil
+}
+
+func (s *Service) SearchReceipts(ctx context.Context, actor Actor, q, table string, from, to time.Time) ([]model.Receipt, error) {
+	return s.SearchReceiptsFiltered(ctx, actor, q, table, "", primitive.NilObjectID, from, to)
+}
+
+func (s *Service) SearchReceiptsFiltered(ctx context.Context, actor Actor, q, table, method string, branchID primitive.ObjectID, from, to time.Time) ([]model.Receipt, error) {
+	if err := actor.Need(rbac.ReceiptsView); err != nil {
+		return nil, err
+	}
+	filter := bson.M{"restaurantId": actor.RestaurantID}
+	if b := actor.Branch(branchID); !b.IsZero() {
+		filter["branchId"] = b
+	}
+	if table != "" {
+		filter["tableLabel"] = table
+	}
+	if m := strings.ToLower(strings.TrimSpace(method)); m != "" && m != "all" {
+		if m == "mobile_money" || m == "momo" {
+			filter["paymentMethod"] = bson.M{"$in": []string{"mobile_money", "momo"}}
+		} else {
+			filter["paymentMethod"] = m
+		}
+	}
+	if !from.IsZero() || !to.IsZero() {
+		rng := bson.M{}
+		if !from.IsZero() {
+			rng["$gte"] = from
+		}
+		if !to.IsZero() {
+			rng["$lt"] = to
+		}
+		filter["createdAt"] = rng
+	}
+	recs, err := listAll[model.Receipt](ctx, s.c("receipts"), filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(500))
 	if err != nil || q == "" {
 		return recs, err
 	}

@@ -38,6 +38,10 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 	if err != nil {
 		return model.Order{}, err
 	}
+	if tc.Branch.Paused {
+		return model.Order{}, E(409, tc.Branch.Name+" isn't taking table orders right now.")
+	}
+	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
 	cart, err := s.cartFor(ctx, tc)
 	if err != nil {
 		return model.Order{}, err
@@ -47,10 +51,21 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 	}
 	lines := make([]model.OrderLine, 0, len(cart.Lines))
 	var subtotal int64
+	qtyByItem := map[primitive.ObjectID]int{}
+	for _, ln := range cart.Lines {
+		qtyByItem[ln.ItemID] += ln.Qty
+	}
+	validated := map[primitive.ObjectID]bool{}
 	for _, ln := range cart.Lines {
 		item, err := s.loadItem(ctx, tc.Restaurant.ID, ln.ItemID)
 		if err != nil {
 			return model.Order{}, err
+		}
+		if !validated[item.ID] {
+			if err := s.validateItemAvailableNow(ctx, tc.Restaurant, item, qtyByItem[item.ID]); err != nil {
+				return model.Order{}, err
+			}
+			validated[item.ID] = true
 		}
 		picks := make([]ModPick, 0, len(ln.Modifiers))
 		for _, m := range ln.Modifiers {
@@ -113,6 +128,9 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 		order.CouponCodeID = code.ID
 		order.CouponLabel = code.Offer
 	}
+	if err := s.deductOrderStock(ctx, tc.Restaurant.ID, lines); err != nil {
+		return model.Order{}, err
+	}
 	err = s.tx(ctx, func(ctx mongo.SessionContext) error {
 		num, err := s.nextNumber(ctx, tc.Restaurant.ID, "ORD")
 		if err != nil {
@@ -155,6 +173,7 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 		return err
 	})
 	if err != nil {
+		s.restoreOrderStock(ctx, tc.Restaurant.ID, lines)
 		return model.Order{}, err
 	}
 	cart.Lines = []model.OrderLine{}
@@ -305,7 +324,16 @@ func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primi
 	now := s.now()
 	order.Status = status
 	order.UpdatedAt = now
-	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": bson.M{"status": status, "updatedAt": now}})
+	set := bson.M{"status": status, "updatedAt": now}
+	if status == model.OrderPreparing && order.AcceptedAt == nil {
+		order.AcceptedAt = &now
+		set["acceptedAt"] = now
+	}
+	if status == model.OrderReady {
+		order.ReadyAt = &now
+		set["readyAt"] = now
+	}
+	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{"$set": set})
 	if err != nil {
 		return model.Order{}, err
 	}
@@ -313,10 +341,204 @@ func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primi
 		s.notifyOrderReady(ctx, order)
 	}
 	if status == model.OrderServed {
-		_, _ = s.c("tables").UpdateByID(ctx, order.TableID, bson.M{"$set": bson.M{"status": "free"}})
+		s.refreshTableOccupancy(ctx, order.RestaurantID, order.TableID)
 	}
 	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
 	return order, nil
+}
+
+// ToggleOrderLineDone checks or unchecks an individual item on a kitchen ticket.
+func (s *Service) ToggleOrderLineDone(ctx context.Context, actor Actor, orderID primitive.ObjectID, lineID string, done bool) (model.Order, error) {
+	if err := actor.Need(rbac.OrdersPrepare); err != nil {
+		return model.Order{}, err
+	}
+	order, err := s.ownOrder(ctx, actor, orderID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if order.Status == model.OrderCancelled || order.Status == model.OrderServed {
+		return model.Order{}, E(409, "This order is already closed.")
+	}
+	now := s.now()
+	found := false
+	for i := range order.Lines {
+		if order.Lines[i].ID == lineID {
+			order.Lines[i].Done = done
+			if done {
+				t := now
+				order.Lines[i].DoneAt = &t
+			} else {
+				order.Lines[i].DoneAt = nil
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return model.Order{}, E(404, "We couldn't find that item on the ticket.")
+	}
+	order.UpdatedAt = now
+	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{
+		"$set": bson.M{"lines": order.Lines, "updatedAt": now},
+	})
+	if err != nil {
+		return model.Order{}, err
+	}
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	return order, nil
+}
+
+// RecallOrder moves a ticket one step back (ready -> preparing, preparing -> new) for kitchen corrections.
+func (s *Service) RecallOrder(ctx context.Context, actor Actor, orderID primitive.ObjectID) (model.Order, error) {
+	if err := actor.Need(rbac.OrdersPrepare); err != nil {
+		return model.Order{}, err
+	}
+	order, err := s.ownOrder(ctx, actor, orderID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	prev := map[string]string{
+		model.OrderReady:     model.OrderPreparing,
+		model.OrderPreparing: model.OrderNew,
+	}
+	target, ok := prev[order.Status]
+	if !ok {
+		return model.Order{}, E(409, "Only preparing or ready tickets can be recalled.")
+	}
+	now := s.now()
+	order.Status = target
+	order.UpdatedAt = now
+	upd := bson.M{"$set": bson.M{"status": target, "updatedAt": now}}
+	if target == model.OrderPreparing {
+		order.ReadyAt = nil
+		upd["$unset"] = bson.M{"readyAt": ""}
+	}
+	if _, err := s.c("orders").UpdateByID(ctx, order.ID, upd); err != nil {
+		return model.Order{}, err
+	}
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	return order, nil
+}
+
+// MarkOrderPrinted records that a kitchen ticket was sent to an 80mm thermal printer.
+func (s *Service) MarkOrderPrinted(ctx context.Context, actor Actor, orderID primitive.ObjectID) (model.Order, error) {
+	if err := actor.NeedAny(rbac.OrdersPrepare, rbac.OrdersView); err != nil {
+		return model.Order{}, err
+	}
+	order, err := s.ownOrder(ctx, actor, orderID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	now := s.now()
+	order.KitchenPrintedAt = &now
+	order.KitchenPrintCount++
+	order.UpdatedAt = now
+	_, err = s.c("orders").UpdateByID(ctx, order.ID, bson.M{
+		"$set": bson.M{"kitchenPrintedAt": now, "updatedAt": now},
+		"$inc": bson.M{"kitchenPrintCount": 1},
+	})
+	if err != nil {
+		return model.Order{}, err
+	}
+	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
+	return order, nil
+}
+
+// OrderReceiptSnapshot returns the paid receipt for an order, or a formatted bill snapshot if not yet paid.
+func (s *Service) OrderReceiptSnapshot(ctx context.Context, actor Actor, orderID primitive.ObjectID) (model.Receipt, error) {
+	if err := actor.NeedAny(rbac.OrdersView, rbac.ReceiptsView); err != nil {
+		return model.Receipt{}, err
+	}
+	order, err := s.ownOrder(ctx, actor, orderID)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	var rec model.Receipt
+	if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": order.ID, "restaurantId": actor.RestaurantID}).Decode(&rec); err == nil {
+		return rec, nil
+	}
+	rest, err := s.restaurant(ctx, actor.RestaurantID)
+	if err != nil {
+		return model.Receipt{}, err
+	}
+	recAddr := rest.Address
+	recPhone := rest.Phone
+	recEmail := rest.ContactEmail
+	recBranchName := ""
+	if !order.BranchID.IsZero() {
+		var br model.Branch
+		if s.c("branches").FindOne(ctx, bson.M{"_id": order.BranchID, "restaurantId": actor.RestaurantID}).Decode(&br) == nil {
+			recBranchName = br.Name
+			if strings.TrimSpace(br.Address) != "" {
+				recAddr = br.Address
+			}
+			if strings.TrimSpace(br.Phone) != "" {
+				recPhone = br.Phone
+			}
+			if strings.TrimSpace(br.Email) != "" {
+				recEmail = br.Email
+			}
+		}
+	}
+	return model.Receipt{
+		ID:             order.ID,
+		RestaurantID:   rest.ID,
+		BranchID:       order.BranchID,
+		OrderID:        order.ID,
+		Number:         order.Number,
+		GuestName:      order.GuestName,
+		GuestProfileID: order.GuestProfileID,
+		TableLabel:     order.TableLabel,
+		Lines:          order.Lines,
+		Subtotal:       order.Subtotal,
+		Discount:       order.Discount,
+		CouponLabel:    order.CouponLabel,
+		ServiceCharge:  order.ServiceCharge,
+		ServiceBps:     rest.ServiceChargeBps,
+		Tax:            order.Tax,
+		TaxLabel:       rest.TaxLabel,
+		Tip:            order.Tip,
+		Total:          order.Total,
+		PaymentMethod:  order.PaymentMethod,
+		CashTendered:   order.CashTendered,
+		CashChange:     order.CashChange,
+		Currency:       rest.Currency,
+		CreatedAt:      order.CreatedAt,
+		RestaurantName: rest.Name,
+		BranchName:     recBranchName,
+		Address:        recAddr,
+		Phone:          recPhone,
+		ContactEmail:   recEmail,
+		Website:        rest.Website,
+		LogoURL:        rest.LogoURL,
+	}, nil
+}
+
+type KitchenSettingsInput struct {
+	WarnMin int `json:"kitchenWarnMin"`
+	LateMin int `json:"kitchenLateMin"`
+}
+
+func (s *Service) UpdateKitchenSettings(ctx context.Context, actor Actor, in KitchenSettingsInput) (KitchenSettingsInput, error) {
+	if err := actor.NeedAny(rbac.SettingsUpdate, rbac.OrdersPrepare); err != nil {
+		return KitchenSettingsInput{}, err
+	}
+	if in.WarnMin < 1 || in.WarnMin > 120 {
+		return KitchenSettingsInput{}, E(400, "Warning timer must be between 1 and 120 minutes.")
+	}
+	if in.LateMin <= in.WarnMin || in.LateMin > 180 {
+		return KitchenSettingsInput{}, E(400, "Late timer must be greater than the warning timer (max 180 minutes).")
+	}
+	if _, err := s.c("restaurants").UpdateByID(ctx, actor.RestaurantID, bson.M{
+		"$set": bson.M{
+			"kitchenWarnMin": in.WarnMin,
+			"kitchenLateMin": in.LateMin,
+		},
+	}); err != nil {
+		return KitchenSettingsInput{}, err
+	}
+	s.invalidateRestaurant(ctx, actor.RestaurantID)
+	return in, nil
 }
 
 func (s *Service) cancelOrder(ctx context.Context, order model.Order) (model.Order, error) {
@@ -358,25 +580,57 @@ func (s *Service) cancelOrder(ctx context.Context, order model.Order) (model.Ord
 	}
 	order.Status = model.OrderCancelled
 	order.UpdatedAt = now
+	s.restoreOrderStock(ctx, order.RestaurantID, order.Lines)
 	s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
 	return order, nil
 }
 
 func (s *Service) ListOrders(ctx context.Context, actor Actor, branchID primitive.ObjectID) ([]model.Order, error) {
+	return s.ListOrdersFiltered(ctx, actor, branchID, time.Time{}, time.Time{}, "")
+}
+
+func (s *Service) ListOrdersFiltered(ctx context.Context, actor Actor, branchID primitive.ObjectID, from, to time.Time, channel string) ([]model.Order, error) {
 	if err := actor.Need(rbac.OrdersView); err != nil {
 		return nil, err
 	}
 	filter := bson.M{
 		"restaurantId": actor.RestaurantID,
-		"$or": []bson.M{
+	}
+	if from.IsZero() && to.IsZero() {
+		filter["$or"] = []bson.M{
 			{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady}}},
 			{"status": model.OrderServed, "updatedAt": bson.M{"$gte": s.now().Add(-18 * time.Hour)}},
-		},
+		}
+	} else {
+		rng := bson.M{}
+		if !from.IsZero() {
+			rng["$gte"] = from
+		}
+		if !to.IsZero() {
+			rng["$lt"] = to
+		}
+		// Include orders created in the selected range, plus still-active unserved orders when range covers today.
+		if to.IsZero() || !to.Before(s.now().Add(-time.Hour)) {
+			filter["$or"] = []bson.M{
+				{"createdAt": rng},
+				{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady}}},
+			}
+		} else {
+			filter["createdAt"] = rng
+		}
 	}
 	if b := actor.Branch(branchID); !b.IsZero() {
 		filter["branchId"] = b
 	}
-	cur, err := s.c("orders").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(200))
+	ch := strings.ToLower(strings.TrimSpace(channel))
+	if ch != "" && ch != "all" {
+		if ch == "qr" {
+			filter["channel"] = bson.M{"$in": []any{"", "qr", nil}}
+		} else {
+			filter["channel"] = ch
+		}
+	}
+	cur, err := s.c("orders").Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(250))
 	if err != nil {
 		return nil, err
 	}

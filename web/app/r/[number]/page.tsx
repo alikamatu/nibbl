@@ -2,16 +2,22 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { FeedbackCard } from "@/components/guest/FeedbackCard";
 import { PlainPage } from "@/components/site/PlainPage";
 import { Alert, Skeleton } from "@/components/ui";
-import { IconDownload } from "@/components/ui/icons";
+import { IconDownload, IconPrinter } from "@/components/ui/icons";
 import { api } from "@/lib/api";
+import type { FeedbackSubmitResponse, SavedFeedback } from "@/lib/feedback";
 import { API, money, when } from "@/lib/format";
+import { loadKitchenPrefs } from "@/lib/kitchenPrefs";
 import { cleanHost } from "@/lib/profile";
+import { printGuestReceipt } from "@/lib/thermalPrint";
+import "@/components/guest/guest.css";
 
 type Receipt = {
   number: string;
   restaurantName: string;
+  branchName?: string;
   address: string;
   phone?: string;
   contactEmail?: string;
@@ -47,11 +53,19 @@ type Receipt = {
 export default function ReceiptPage() {
   const { number } = useParams<{ number: string }>();
   const [rec, setRec] = useState<Receipt | null>(null);
+  const [existingFeedback, setExistingFeedback] = useState<SavedFeedback | null>(null);
+  const [googleUrl, setGoogleUrl] = useState("");
   const [err, setErr] = useState("");
   useEffect(() => {
     api<Receipt>(`/api/r/${number}`)
       .then(setRec)
       .catch((e) => setErr(e.message));
+    api<{ feedback?: SavedFeedback | null; googleReviewUrl?: string }>(`/api/r/${number}/feedback`)
+      .then((res) => {
+        if (res.feedback) setExistingFeedback(res.feedback);
+        if (res.googleReviewUrl) setGoogleUrl(res.googleReviewUrl);
+      })
+      .catch(() => {});
   }, [number]);
   if (err)
     return (
@@ -88,6 +102,11 @@ export default function ReceiptPage() {
         <h1 className="text-center font-heading text-[28px] font-bold leading-tight tracking-tight">
           {rec.restaurantName}
         </h1>
+        {rec.branchName && rec.branchName.toLowerCase() !== rec.restaurantName.toLowerCase() ? (
+          <p className="mt-0.5 text-center font-mono text-xs font-semibold uppercase tracking-wider text-scan">
+            {rec.branchName}
+          </p>
+        ) : null}
         {rec.address ? <p className="mt-1 text-center text-sm text-slate">{rec.address}</p> : null}
         {contacts.length > 0 ? (
           <p className="mt-0.5 text-center text-xs text-slate">{contacts.join(" · ")}</p>
@@ -149,13 +168,23 @@ export default function ReceiptPage() {
             </div>
           </div>
         )}
-        <a
-          className="u-btn u-btn-primary u-btn-lg u-btn-block mt-6"
-          href={`${API}/api/r/${rec.number}/pdf`}
-        >
-          <IconDownload size={18} />
-          <span>Download PDF</span>
-        </a>
+        <div className="mt-6 grid gap-2 sm:grid-cols-2">
+          <a
+            className="u-btn u-btn-primary u-btn-lg u-btn-block"
+            href={`${API}/api/r/${rec.number}/pdf`}
+          >
+            <IconDownload size={18} />
+            <span>Download PDF</span>
+          </a>
+          <button
+            type="button"
+            className="u-btn u-btn-soft u-btn-lg u-btn-block"
+            onClick={() => printGuestReceipt(rec, { paperWidth: loadKitchenPrefs().paperWidth })}
+          >
+            <IconPrinter size={18} />
+            <span>Print 80mm receipt</span>
+          </button>
+        </div>
       </article>
       {rec.couponCode && (
         <a
@@ -169,6 +198,23 @@ export default function ReceiptPage() {
           <p className="mt-2 text-sm text-white/90">{rec.couponTerms}</p>
         </a>
       )}
+      <FeedbackCard
+        className="mt-4"
+        restaurantName={rec.restaurantName}
+        initialFeedback={existingFeedback}
+        googleReviewUrl={googleUrl}
+        onSubmit={(payload) =>
+          api<FeedbackSubmitResponse>(`/api/r/${number}/feedback`, {
+            method: "POST",
+            body: JSON.stringify({
+              rating: payload.rating,
+              tags: payload.tags,
+              comment: payload.comment,
+              guestName: rec.guestName || "",
+            }),
+          })
+        }
+      />
     </PlainPage>
   );
 }

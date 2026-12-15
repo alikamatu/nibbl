@@ -501,14 +501,33 @@ func (s *Service) SetItemAvailability(ctx context.Context, actor Actor, id primi
 	if err := actor.NeedAny(rbac.MenuAvailability, rbac.MenuUpdate); err != nil {
 		return model.Item{}, err
 	}
-	var item model.Item
-	err := s.c("items").FindOneAndUpdate(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID},
-		bson.M{"$set": bson.M{"soldOut": soldOut}}, returnAfter()).Decode(&item)
+	var existing model.Item
+	err := s.c("items").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&existing)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return item, E(404, "We couldn't find that dish. It may have been deleted.")
+		return existing, E(404, "We couldn't find that dish. It may have been deleted.")
 	}
+	if err != nil {
+		return existing, err
+	}
+	set := bson.M{"soldOut": soldOut}
+	if existing.TrackStock {
+		if soldOut {
+			set["stockRemaining"] = 0
+		} else if existing.StockRemaining <= 0 {
+			restock := existing.DailyStock
+			if restock <= 0 {
+				restock = 1
+			}
+			set["stockRemaining"] = restock
+		}
+	}
+	var item model.Item
+	err = s.c("items").FindOneAndUpdate(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID},
+		bson.M{"$set": set}, returnAfter()).Decode(&item)
 	if err == nil {
+		item.Normalize()
 		s.invalidateMenu(ctx, actor.RestaurantID)
+		s.emit(actor.RestaurantID, primitive.NilObjectID, "menu.changed", bson.M{"itemId": item.ID.Hex(), "soldOut": item.SoldOut})
 	}
 	return item, err
 }

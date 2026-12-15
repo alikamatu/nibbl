@@ -65,6 +65,26 @@ type QuietWindow struct {
 	Label    string `bson:"label,omitempty" json:"label,omitempty"`
 }
 
+// MenuSchedule defines a named meal period (e.g. Breakfast, Lunch, Dinner) in the restaurant's local time.
+// Days uses Go's time.Weekday numbering (0 = Sunday .. 6 = Saturday); empty means every day.
+// When EndMin < StartMin, the window spans midnight (e.g. 20:00–02:00).
+type MenuSchedule struct {
+	ID       string `bson:"id" json:"id"`
+	Name     string `bson:"name" json:"name"`
+	StartMin int    `bson:"startMin" json:"startMin"`
+	EndMin   int    `bson:"endMin" json:"endMin"`
+	Days     []int  `bson:"days,omitempty" json:"days"`
+	Active   bool   `bson:"active" json:"active"`
+}
+
+// StockResetSchedule configures automatic daily stock replenishment in the restaurant's local timezone.
+type StockResetSchedule struct {
+	Enabled       bool   `bson:"enabled" json:"enabled"`
+	TimeMin       int    `bson:"timeMin" json:"timeMin"`
+	Days          []int  `bson:"days,omitempty" json:"days"`
+	LastResetDate string `bson:"lastResetDate,omitempty" json:"lastResetDate,omitempty"`
+}
+
 type Restaurant struct {
 	ID                  primitive.ObjectID `bson:"_id" json:"id"`
 	Name                string             `bson:"name" json:"name"`
@@ -93,6 +113,11 @@ type Restaurant struct {
 	WelcomeDays         int                `bson:"welcomeDays" json:"welcomeDays"`
 	StreakPercent       int                `bson:"streakPercent" json:"streakPercent"`
 	StreakVisits        int                `bson:"streakVisits" json:"streakVisits"`
+	KitchenWarnMin      int                `bson:"kitchenWarnMin,omitempty" json:"kitchenWarnMin"`
+	KitchenLateMin      int                `bson:"kitchenLateMin,omitempty" json:"kitchenLateMin"`
+	MenuSchedules       []MenuSchedule     `bson:"menuSchedules,omitempty" json:"menuSchedules"`
+	StockReset          StockResetSchedule `bson:"stockReset,omitempty" json:"stockReset"`
+	ShowSoldOut         bool               `bson:"showSoldOut,omitempty" json:"showSoldOut"`
 	CreatedAt           time.Time          `bson:"createdAt" json:"createdAt"`
 
 	// Profile, filled in during onboarding and editable in Settings.
@@ -164,11 +189,29 @@ type Onboarding struct {
 }
 
 type Branch struct {
-	ID           primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	Name         string             `bson:"name" json:"name"`
-	Address      string             `bson:"address" json:"address"`
-	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
+	ID              primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID    primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	Name            string             `bson:"name" json:"name"`
+	Address         string             `bson:"address" json:"address"`
+	City            string             `bson:"city,omitempty" json:"city,omitempty"`
+	Landmark        string             `bson:"landmark,omitempty" json:"landmark,omitempty"`
+	Phone           string             `bson:"phone,omitempty" json:"phone,omitempty"`
+	WhatsApp        string             `bson:"whatsapp,omitempty" json:"whatsapp,omitempty"`
+	Email           string             `bson:"email,omitempty" json:"email,omitempty"`
+	ManagerName     string             `bson:"managerName,omitempty" json:"managerName,omitempty"`
+	MapsURL         string             `bson:"mapsUrl,omitempty" json:"mapsUrl,omitempty"`
+	GoogleReviewURL string             `bson:"googleReviewUrl,omitempty" json:"googleReviewUrl,omitempty"`
+	Timezone        string             `bson:"timezone,omitempty" json:"timezone,omitempty"`
+	Hours           []DayHours         `bson:"hours,omitempty" json:"hours,omitempty"`
+	Paused          bool               `bson:"paused,omitempty" json:"paused,omitempty"`
+	IsPrimary       bool               `bson:"isPrimary,omitempty" json:"isPrimary,omitempty"`
+	CreatedAt       time.Time          `bson:"createdAt" json:"createdAt"`
+}
+
+func (b *Branch) Normalize() {
+	if b.Hours == nil {
+		b.Hours = []DayHours{}
+	}
 }
 
 type Staff struct {
@@ -229,6 +272,10 @@ type Table struct {
 	Token        string             `bson:"token" json:"token"`
 	Seats        int                `bson:"seats" json:"seats"`
 	Status       string             `bson:"status" json:"status"`
+	FloorX       int                `bson:"floorX,omitempty" json:"floorX"`
+	FloorY       int                `bson:"floorY,omitempty" json:"floorY"`
+	Zone         string             `bson:"zone,omitempty" json:"zone,omitempty"`
+	Shape        string             `bson:"shape,omitempty" json:"shape,omitempty"`
 	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
 }
 
@@ -238,6 +285,13 @@ type Category struct {
 	Name         string             `bson:"name" json:"name"`
 	Sort         int                `bson:"sort" json:"sort"`
 	Active       bool               `bson:"active" json:"active"`
+	ScheduleIDs  []string           `bson:"scheduleIds,omitempty" json:"scheduleIds"`
+}
+
+func (c *Category) Normalize() {
+	if c.ScheduleIDs == nil {
+		c.ScheduleIDs = []string{}
+	}
 }
 
 type ModOption struct {
@@ -265,19 +319,24 @@ type ItemPhoto struct {
 }
 
 type Item struct {
-	ID           primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	CategoryID   primitive.ObjectID `bson:"categoryId" json:"categoryId"`
-	Name         string             `bson:"name" json:"name"`
-	Description  string             `bson:"description" json:"description"`
-	Price        int64              `bson:"price" json:"price"`
-	PhotoURL     string             `bson:"photoUrl" json:"photoUrl"`
-	PhotoKey     string             `bson:"photoKey,omitempty" json:"-"`
-	Photos       []ItemPhoto        `bson:"photos" json:"photos"`
-	SoldOut      bool               `bson:"soldOut" json:"soldOut"`
-	Modifiers    []ModGroup         `bson:"modifiers" json:"modifiers"`
-	Sort         int                `bson:"sort" json:"sort"`
-	Active       bool               `bson:"active" json:"active"`
+	ID             primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	CategoryID     primitive.ObjectID `bson:"categoryId" json:"categoryId"`
+	Name           string             `bson:"name" json:"name"`
+	Description    string             `bson:"description" json:"description"`
+	Price          int64              `bson:"price" json:"price"`
+	PhotoURL       string             `bson:"photoUrl" json:"photoUrl"`
+	PhotoKey       string             `bson:"photoKey,omitempty" json:"-"`
+	Photos         []ItemPhoto        `bson:"photos" json:"photos"`
+	SoldOut        bool               `bson:"soldOut" json:"soldOut"`
+	TrackStock     bool               `bson:"trackStock,omitempty" json:"trackStock"`
+	DailyStock     int                `bson:"dailyStock,omitempty" json:"dailyStock"`
+	StockRemaining int                `bson:"stockRemaining,omitempty" json:"stockRemaining"`
+	LowStockAt     int                `bson:"lowStockAt,omitempty" json:"lowStockAt"`
+	ScheduleIDs    []string           `bson:"scheduleIds,omitempty" json:"scheduleIds"`
+	Modifiers      []ModGroup         `bson:"modifiers" json:"modifiers"`
+	Sort           int                `bson:"sort" json:"sort"`
+	Active         bool               `bson:"active" json:"active"`
 }
 
 type Modifier struct {
@@ -298,6 +357,8 @@ type OrderLine struct {
 	Modifiers []Modifier         `bson:"modifiers" json:"modifiers"`
 	LineTotal int64              `bson:"lineTotal" json:"lineTotal"`
 	Notes     string             `bson:"notes,omitempty" json:"notes,omitempty"`
+	Done      bool               `bson:"done,omitempty" json:"done"`
+	DoneAt    *time.Time         `bson:"doneAt,omitempty" json:"doneAt,omitempty"`
 }
 
 type Cart struct {
@@ -319,46 +380,58 @@ type Split struct {
 }
 
 type Order struct {
-	ID             primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	BranchID       primitive.ObjectID `bson:"branchId" json:"branchId"`
-	TableID        primitive.ObjectID `bson:"tableId" json:"tableId"`
-	TableLabel     string             `bson:"tableLabel" json:"tableLabel"`
-	Number         string             `bson:"number" json:"number"`
-	GuestProfileID primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
-	GuestName      string             `bson:"guestName" json:"guestName"`
-	Lines          []OrderLine        `bson:"lines" json:"lines"`
-	Status         string             `bson:"status" json:"status"`
-	PaymentStatus  string             `bson:"paymentStatus" json:"paymentStatus"`
-	Subtotal       int64              `bson:"subtotal" json:"subtotal"`
-	Discount       int64              `bson:"discount" json:"discount"`
-	CouponCode     string             `bson:"couponCode,omitempty" json:"couponCode,omitempty"`
-	CouponCodeID   primitive.ObjectID `bson:"couponCodeId,omitempty" json:"couponCodeId,omitempty"`
-	CouponLabel    string             `bson:"couponLabel,omitempty" json:"couponLabel,omitempty"`
-	ServiceCharge  int64              `bson:"serviceCharge" json:"serviceCharge"`
-	Tax            int64              `bson:"tax" json:"tax"`
-	Tip            int64              `bson:"tip" json:"tip"`
-	Total          int64              `bson:"total" json:"total"`
-	PaymentMethod  string             `bson:"paymentMethod,omitempty" json:"paymentMethod,omitempty"`
-	Splits         []Split            `bson:"splits" json:"splits"`
-	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
-	PaidAt         *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
-	UpdatedAt      time.Time          `bson:"updatedAt" json:"updatedAt"`
+	ID                primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID      primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	BranchID          primitive.ObjectID `bson:"branchId" json:"branchId"`
+	TableID           primitive.ObjectID `bson:"tableId,omitempty" json:"tableId,omitempty"`
+	TableLabel        string             `bson:"tableLabel" json:"tableLabel"`
+	MergedFromTables  []string           `bson:"mergedFromTables,omitempty" json:"mergedFromTables,omitempty"`
+	Channel           string             `bson:"channel,omitempty" json:"channel,omitempty"`
+	Number            string             `bson:"number" json:"number"`
+	GuestProfileID    primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
+	GuestName         string             `bson:"guestName" json:"guestName"`
+	GuestPhone        string             `bson:"guestPhone,omitempty" json:"guestPhone,omitempty"`
+	Lines             []OrderLine        `bson:"lines" json:"lines"`
+	Status            string             `bson:"status" json:"status"`
+	PaymentStatus     string             `bson:"paymentStatus" json:"paymentStatus"`
+	Subtotal          int64              `bson:"subtotal" json:"subtotal"`
+	Discount          int64              `bson:"discount" json:"discount"`
+	CouponCode        string             `bson:"couponCode,omitempty" json:"couponCode,omitempty"`
+	CouponCodeID      primitive.ObjectID `bson:"couponCodeId,omitempty" json:"couponCodeId,omitempty"`
+	CouponLabel       string             `bson:"couponLabel,omitempty" json:"couponLabel,omitempty"`
+	ServiceCharge     int64              `bson:"serviceCharge" json:"serviceCharge"`
+	Tax               int64              `bson:"tax" json:"tax"`
+	Tip               int64              `bson:"tip" json:"tip"`
+	Total             int64              `bson:"total" json:"total"`
+	PaymentMethod     string             `bson:"paymentMethod,omitempty" json:"paymentMethod,omitempty"`
+	CashTendered      int64              `bson:"cashTendered,omitempty" json:"cashTendered,omitempty"`
+	CashChange        int64              `bson:"cashChange,omitempty" json:"cashChange,omitempty"`
+	Splits            []Split            `bson:"splits" json:"splits"`
+	CreatedAt         time.Time          `bson:"createdAt" json:"createdAt"`
+	AcceptedAt        *time.Time         `bson:"acceptedAt,omitempty" json:"acceptedAt,omitempty"`
+	ReadyAt           *time.Time         `bson:"readyAt,omitempty" json:"readyAt,omitempty"`
+	KitchenPrintedAt  *time.Time         `bson:"kitchenPrintedAt,omitempty" json:"kitchenPrintedAt,omitempty"`
+	KitchenPrintCount int                `bson:"kitchenPrintCount,omitempty" json:"kitchenPrintCount"`
+	PaidAt            *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
+	UpdatedAt         time.Time          `bson:"updatedAt" json:"updatedAt"`
 }
 
 type Payment struct {
-	ID           primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	OrderID      primitive.ObjectID `bson:"orderId" json:"orderId"`
-	SplitID      string             `bson:"splitId,omitempty" json:"splitId,omitempty"`
-	Reference    string             `bson:"reference" json:"reference"`
-	Provider     string             `bson:"provider" json:"provider"`
-	Method       string             `bson:"method" json:"method"`
-	Amount       int64              `bson:"amount" json:"amount"`
-	PlatformFee  int64              `bson:"platformFee" json:"platformFee"`
-	Status       string             `bson:"status" json:"status"`
-	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
-	PaidAt       *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
+	ID              primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID    primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	OrderID         primitive.ObjectID `bson:"orderId" json:"orderId"`
+	SplitID         string             `bson:"splitId,omitempty" json:"splitId,omitempty"`
+	Reference       string             `bson:"reference" json:"reference"`
+	Provider        string             `bson:"provider" json:"provider"`
+	Method          string             `bson:"method" json:"method"`
+	MoMoPhone       string             `bson:"momoPhone,omitempty" json:"momoPhone,omitempty"`
+	MoMoProvider    string             `bson:"momoProvider,omitempty" json:"momoProvider,omitempty"`
+	AutoSendReceipt bool               `bson:"autoSendReceipt,omitempty" json:"autoSendReceipt,omitempty"`
+	Amount          int64              `bson:"amount" json:"amount"`
+	PlatformFee     int64              `bson:"platformFee" json:"platformFee"`
+	Status          string             `bson:"status" json:"status"`
+	CreatedAt       time.Time          `bson:"createdAt" json:"createdAt"`
+	PaidAt          *time.Time         `bson:"paidAt,omitempty" json:"paidAt,omitempty"`
 }
 
 // BillingPayment tracks a Paystack subscription, extra-branch, or message-pack purchase.
@@ -401,6 +474,8 @@ type Receipt struct {
 	Tip            int64              `bson:"tip" json:"tip"`
 	Total          int64              `bson:"total" json:"total"`
 	PaymentMethod  string             `bson:"paymentMethod" json:"paymentMethod"`
+	CashTendered   int64              `bson:"cashTendered,omitempty" json:"cashTendered,omitempty"`
+	CashChange     int64              `bson:"cashChange,omitempty" json:"cashChange,omitempty"`
 	Currency       string             `bson:"currency" json:"currency"`
 	CouponCode     string             `bson:"couponCode,omitempty" json:"couponCode,omitempty"`
 	CouponOffer    string             `bson:"couponOffer,omitempty" json:"couponOffer,omitempty"`
@@ -409,6 +484,7 @@ type Receipt struct {
 	PDFKey         string             `bson:"pdfKey,omitempty" json:"pdfKey,omitempty"`
 	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
 	RestaurantName string             `bson:"restaurantName" json:"restaurantName"`
+	BranchName     string             `bson:"branchName,omitempty" json:"branchName,omitempty"`
 	Address        string             `bson:"address" json:"address"`
 	Phone          string             `bson:"phone,omitempty" json:"phone,omitempty"`
 	ContactEmail   string             `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
@@ -516,15 +592,26 @@ type Feedback struct {
 	RestaurantID       primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
 	BranchID           primitive.ObjectID `bson:"branchId" json:"branchId"`
 	OrderID            primitive.ObjectID `bson:"orderId" json:"orderId"`
+	OrderNumber        string             `bson:"orderNumber,omitempty" json:"orderNumber,omitempty"`
 	GuestProfileID     primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
 	TableLabel         string             `bson:"tableLabel" json:"tableLabel"`
 	GuestName          string             `bson:"guestName" json:"guestName"`
 	Rating             int                `bson:"rating" json:"rating"`
+	Tags               []string           `bson:"tags,omitempty" json:"tags"`
 	Comment            string             `bson:"comment" json:"comment"`
 	Private            bool               `bson:"private" json:"private"`
 	Status             string             `bson:"status" json:"status"`
+	StaffNote          string             `bson:"staffNote,omitempty" json:"staffNote,omitempty"`
 	RecoveryCouponCode string             `bson:"recoveryCouponCode,omitempty" json:"recoveryCouponCode,omitempty"`
 	CreatedAt          time.Time          `bson:"createdAt" json:"createdAt"`
+	UpdatedAt          *time.Time         `bson:"updatedAt,omitempty" json:"updatedAt,omitempty"`
+	ResolvedAt         *time.Time         `bson:"resolvedAt,omitempty" json:"resolvedAt,omitempty"`
+}
+
+func (f *Feedback) Normalize() {
+	if f.Tags == nil {
+		f.Tags = []string{}
+	}
 }
 
 type Campaign struct {
@@ -616,6 +703,12 @@ func (i *Item) Normalize() {
 	if i.Modifiers == nil {
 		i.Modifiers = []ModGroup{}
 	}
+	if i.ScheduleIDs == nil {
+		i.ScheduleIDs = []string{}
+	}
+	if i.TrackStock && i.LowStockAt <= 0 {
+		i.LowStockAt = 3
+	}
 	for g := range i.Modifiers {
 		if i.Modifiers[g].Options == nil {
 			i.Modifiers[g].Options = []ModOption{}
@@ -639,6 +732,26 @@ func (r *Restaurant) Normalize() {
 	}
 	if r.Onboarding.Steps == nil {
 		r.Onboarding.Steps = map[string]string{}
+	}
+	if r.KitchenWarnMin <= 0 {
+		r.KitchenWarnMin = 10
+	}
+	if r.KitchenLateMin <= r.KitchenWarnMin {
+		r.KitchenLateMin = r.KitchenWarnMin + 8
+	}
+	if r.MenuSchedules == nil {
+		r.MenuSchedules = []MenuSchedule{}
+	}
+	for i := range r.MenuSchedules {
+		if r.MenuSchedules[i].Days == nil {
+			r.MenuSchedules[i].Days = []int{}
+		}
+	}
+	if r.StockReset.Days == nil {
+		r.StockReset.Days = []int{}
+	}
+	if r.StockReset.TimeMin <= 0 && !r.StockReset.Enabled {
+		r.StockReset.TimeMin = 5 * 60 // default 05:00 local time
 	}
 }
 

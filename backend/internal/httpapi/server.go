@@ -94,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/guest/receipts", s.receiptsByPhone)
 	r.Get("/api/r/{number}", s.publicReceipt)
 	r.Get("/api/r/{number}/pdf", s.publicReceiptPDF)
+	r.Get("/api/r/{number}/feedback", s.getReceiptFeedback)
+	r.Post("/api/r/{number}/feedback", s.postReceiptFeedback)
 	r.Get("/api/verify/{number}", s.verify)
 	r.Get("/api/c/{code}", s.publicCoupon)
 	r.Post("/api/unsubscribe/{token}", s.unsub)
@@ -687,7 +689,8 @@ func (s *Server) guestOrder(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"order": order, "receipt": rec})
+	fb := s.Svc.GetOrderFeedback(r.Context(), order.RestaurantID, order.ID)
+	writeJSON(w, 200, map[string]any{"order": order, "receipt": rec, "feedback": fb})
 }
 
 func (s *Server) pay(w http.ResponseWriter, r *http.Request) {
@@ -750,9 +753,11 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		OrderID string `json:"orderId"`
-		Rating  int    `json:"rating"`
-		Comment string `json:"comment"`
+		OrderID   string   `json:"orderId"`
+		Rating    int      `json:"rating"`
+		Tags      []string `json:"tags"`
+		Comment   string   `json:"comment"`
+		GuestName string   `json:"guestName"`
 	}
 	_ = readJSON(r, &in)
 	id, err := primitive.ObjectIDFromHex(in.OrderID)
@@ -760,7 +765,51 @@ func (s *Server) feedback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "We couldn't find that order."})
 		return
 	}
-	out, err := s.Svc.LeaveFeedback(r.Context(), chi.URLParam(r, "token"), id, in.Rating, in.Comment)
+	token := chi.URLParam(r, "token")
+	var gid primitive.ObjectID
+	if tc, err := s.Svc.TableByToken(r.Context(), token); err == nil {
+		if g := s.optionalGuest(r, tc.Restaurant.ID); g != nil {
+			gid = g.ID
+		}
+	}
+	out, err := s.Svc.LeaveFeedbackWithInput(r.Context(), token, service.FeedbackInput{
+		OrderID:   id,
+		GuestID:   gid,
+		GuestName: in.GuestName,
+		Rating:    in.Rating,
+		Tags:      in.Tags,
+		Comment:   in.Comment,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) getReceiptFeedback(w http.ResponseWriter, r *http.Request) {
+	_, fb, googleURL, err := s.Svc.GetReceiptFeedback(r.Context(), chi.URLParam(r, "number"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"feedback": fb, "googleReviewUrl": googleURL})
+}
+
+func (s *Server) postReceiptFeedback(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Rating    int      `json:"rating"`
+		Tags      []string `json:"tags"`
+		Comment   string   `json:"comment"`
+		GuestName string   `json:"guestName"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.LeaveFeedbackByReceipt(r.Context(), chi.URLParam(r, "number"), service.FeedbackInput{
+		Rating:    in.Rating,
+		Tags:      in.Tags,
+		Comment:   in.Comment,
+		GuestName: in.GuestName,
+	})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -870,12 +919,21 @@ func (s *Server) removePayoutAccount(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, out, err)
 }
 
+func (s *Server) businessOverview(w http.ResponseWriter, r *http.Request) {
+	from, to := parseRange(r)
+	out, err := s.Svc.BusinessOverview(r.Context(), s.actor(r), from, to, parseBranchParam(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) orderStats(w http.ResponseWriter, r *http.Request) {
+	from, to := parseRange(r)
+	out, err := s.Svc.OrderStats(r.Context(), s.actor(r), from, to, parseBranchParam(r))
+	s.ok(w, out, err)
+}
+
 func (s *Server) listOrders(w http.ResponseWriter, r *http.Request) {
-	var branch primitive.ObjectID
-	if b := r.URL.Query().Get("branchId"); b != "" {
-		branch, _ = primitive.ObjectIDFromHex(b)
-	}
-	orders, err := s.Svc.ListOrders(r.Context(), s.actor(r), branch)
+	from, to := parseRange(r)
+	orders, err := s.Svc.ListOrdersFiltered(r.Context(), s.actor(r), parseBranchParam(r), from, to, r.URL.Query().Get("channel"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -898,6 +956,202 @@ func (s *Server) orderStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, order)
+}
+
+func (s *Server) toggleOrderLine(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		Done bool `json:"done"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.ToggleOrderLineDone(r.Context(), s.actor(r), id, chi.URLParam(r, "lineID"), in.Done)
+	s.ok(w, out, err)
+}
+
+func (s *Server) recallOrder(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.RecallOrder(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) markOrderPrinted(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.MarkOrderPrinted(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) orderReceipt(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.OrderReceiptSnapshot(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) updateKitchenSettings(w http.ResponseWriter, r *http.Request) {
+	var in service.KitchenSettingsInput
+	_ = readJSON(r, &in)
+	out, err := s.Svc.UpdateKitchenSettings(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) floorSnapshot(w http.ResponseWriter, r *http.Request) {
+	var branch primitive.ObjectID
+	if b := r.URL.Query().Get("branchId"); b != "" {
+		branch, _ = primitive.ObjectIDFromHex(b)
+	}
+	out, err := s.Svc.FloorSnapshot(r.Context(), s.actor(r), branch)
+	s.ok(w, out, err)
+}
+
+func (s *Server) saveFloorLayout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Items []service.FloorLayoutItem `json:"items"`
+	}
+	_ = readJSON(r, &in)
+	if err := s.Svc.SaveFloorLayout(r.Context(), s.actor(r), in.Items); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) moveOrder(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		TargetTableID string `json:"targetTableId"`
+	}
+	_ = readJSON(r, &in)
+	tid, err := primitive.ObjectIDFromHex(in.TargetTableID)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Choose a destination table."})
+		return
+	}
+	out, err := s.Svc.MoveOrderToTable(r.Context(), s.actor(r), id, tid)
+	s.ok(w, out, err)
+}
+
+func (s *Server) mergeTables(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		SourceTableID string `json:"sourceTableId"`
+		TargetTableID string `json:"targetTableId"`
+		CombineBills  bool   `json:"combineBills"`
+	}
+	_ = readJSON(r, &in)
+	srcID, err1 := primitive.ObjectIDFromHex(in.SourceTableID)
+	dstID, err2 := primitive.ObjectIDFromHex(in.TargetTableID)
+	if err1 != nil || err2 != nil {
+		writeJSON(w, 400, map[string]string{"error": "Choose both a source and destination table."})
+		return
+	}
+	out, err := s.Svc.MergeTables(r.Context(), s.actor(r), srcID, dstID, in.CombineBills)
+	s.ok(w, out, err)
+}
+
+func (s *Server) createStaffOrder(w http.ResponseWriter, r *http.Request) {
+	var in service.StaffOrderInput
+	_ = readJSON(r, &in)
+	out, err := s.Svc.CreateStaffOrder(r.Context(), s.actor(r), in)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) startOrderMoMoPrompt(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in service.MoMoPromptInput
+	_ = readJSON(r, &in)
+	out, err := s.Svc.StartOrderMoMoPrompt(r.Context(), s.actor(r), id, in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) submitPosMoMoOTP(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reference string `json:"reference"`
+		OTP       string `json:"otp"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.SubmitOrderMoMoOTP(r.Context(), s.actor(r), in.Reference, in.OTP)
+	s.ok(w, out, err)
+}
+
+func (s *Server) verifyPosMoMo(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reference string `json:"reference"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.VerifyOrderMoMo(r.Context(), s.actor(r), in.Reference)
+	s.ok(w, out, err)
+}
+
+func (s *Server) simulatePosMoMo(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reference string `json:"reference"`
+	}
+	_ = readJSON(r, &in)
+	out, err := s.Svc.SimulateOrderMoMo(r.Context(), s.actor(r), in.Reference)
+	s.ok(w, out, err)
+}
+
+func (s *Server) settleOrderCash(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		CashTendered int64 `json:"cashTendered"`
+	}
+	_ = readJSON(r, &in)
+	order, rec, err := s.Svc.SettleOrderCash(r.Context(), s.actor(r), id, in.CashTendered)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"order": order, "receipt": rec})
+}
+
+func (s *Server) releaseOrderOpenTab(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	out, err := s.Svc.ReleaseOrderToOpenTab(r.Context(), s.actor(r), id)
+	s.ok(w, out, err)
+}
+
+func (s *Server) sendOrderReceiptPhone(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in struct {
+		Phone   string `json:"phone"`
+		Channel string `json:"channel"`
+	}
+	_ = readJSON(r, &in)
+	if err := s.Svc.SendOrderReceiptPhone(r.Context(), s.actor(r), id, in.Phone, in.Channel); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) markPaid(w http.ResponseWriter, r *http.Request) {
@@ -933,9 +1187,10 @@ func (s *Server) listCategories(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) saveCategory(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name   string `json:"name"`
-		Sort   int    `json:"sort"`
-		Active *bool  `json:"active"`
+		Name        string   `json:"name"`
+		Sort        int      `json:"sort"`
+		Active      *bool    `json:"active"`
+		ScheduleIDs []string `json:"scheduleIds"`
 	}
 	_ = readJSON(r, &in)
 	active := true
@@ -950,8 +1205,46 @@ func (s *Server) saveCategory(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := s.Svc.SaveCategory(r.Context(), s.actor(r), id, in.Name, in.Sort, active)
+	out, err := s.Svc.SaveCategoryWithSchedules(r.Context(), s.actor(r), id, in.Name, in.Sort, active, in.ScheduleIDs)
 	s.ok(w, out, err)
+}
+
+func (s *Server) getMenuControl(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Svc.GetMenuControl(r.Context(), s.actor(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) updateMenuControl(w http.ResponseWriter, r *http.Request) {
+	var in service.MenuControlInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read those menu schedule settings."})
+		return
+	}
+	out, err := s.Svc.UpdateMenuControl(r.Context(), s.actor(r), in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) adjustItemStock(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in service.StockPatchInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read that stock update."})
+		return
+	}
+	out, err := s.Svc.AdjustItemStock(r.Context(), s.actor(r), id, in)
+	s.ok(w, out, err)
+}
+
+func (s *Server) resetMenuStock(w http.ResponseWriter, r *http.Request) {
+	n, err := s.Svc.ResetAllStockNow(r.Context(), s.actor(r))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "resetCount": n})
 }
 
 func (s *Server) deleteCategory(w http.ResponseWriter, r *http.Request) {
@@ -1153,7 +1446,8 @@ func (s *Server) tableCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listCalls(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Svc.ListCalls(r.Context(), s.actor(r))
+	from, to := parseRange(r)
+	out, err := s.Svc.ListCallsFiltered(r.Context(), s.actor(r), parseBranchParam(r), from, to)
 	s.ok(w, out, err)
 }
 
@@ -1176,7 +1470,8 @@ func (s *Server) doneCall(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) couponOverview(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Svc.CouponOverview(r.Context(), s.actor(r))
+	from, to := parseRange(r)
+	out, err := s.Svc.CouponOverviewFiltered(r.Context(), s.actor(r), from, to, parseBranchParam(r))
 	s.ok(w, out, err)
 }
 
@@ -1270,7 +1565,9 @@ func (s *Server) setQuiet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) customers(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Svc.ListCustomers(r.Context(), s.actor(r), r.URL.Query().Get("q"), r.URL.Query().Get("tag"))
+	from, to := parseRange(r)
+	q := r.URL.Query()
+	out, err := s.Svc.ListCustomersFiltered(r.Context(), s.actor(r), q.Get("q"), q.Get("tag"), q.Get("sort"), parseBranchParam(r), from, to)
 	s.ok(w, out, err)
 }
 
@@ -1326,7 +1623,19 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listFeedback(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Svc.ListFeedback(r.Context(), s.actor(r))
+	from, to := parseRange(r)
+	out, err := s.Svc.ListFeedbackFiltered(r.Context(), s.actor(r), parseBranchParam(r), from, to)
+	s.ok(w, out, err)
+}
+
+func (s *Server) updateFeedback(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var in service.FeedbackPatchInput
+	_ = readJSON(r, &in)
+	out, err := s.Svc.UpdateFeedback(r.Context(), s.actor(r), id, in)
 	s.ok(w, out, err)
 }
 
@@ -1355,7 +1664,8 @@ func (s *Server) recoverFeedback(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) searchReceipts(w http.ResponseWriter, r *http.Request) {
 	from, to := parseRange(r)
-	out, err := s.Svc.SearchReceipts(r.Context(), s.actor(r), r.URL.Query().Get("q"), r.URL.Query().Get("table"), from, to)
+	q := r.URL.Query()
+	out, err := s.Svc.SearchReceiptsFiltered(r.Context(), s.actor(r), q.Get("q"), q.Get("table"), q.Get("method"), parseBranchParam(r), from, to)
 	s.ok(w, out, err)
 }
 
@@ -1383,10 +1693,11 @@ func (s *Server) statement(w http.ResponseWriter, r *http.Request) {
 	if to.IsZero() {
 		to = time.Now().UTC().Add(time.Second)
 	}
+	branch := parseBranchParam(r)
 	format := r.URL.Query().Get("format")
 	switch format {
 	case "pdf":
-		b, err := s.Svc.StatementPDF(r.Context(), s.actor(r), from, to)
+		b, err := s.Svc.StatementPDFForBranch(r.Context(), s.actor(r), from, to, branch)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -1394,7 +1705,7 @@ func (s *Server) statement(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write(b)
 	case "csv":
-		b, err := s.Svc.StatementCSV(r.Context(), s.actor(r), from, to)
+		b, err := s.Svc.StatementCSVForBranch(r.Context(), s.actor(r), from, to, branch)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -1402,7 +1713,7 @@ func (s *Server) statement(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv")
 		_, _ = w.Write([]byte(b))
 	default:
-		st, recs, err := s.Svc.Statement(r.Context(), s.actor(r), from, to)
+		st, recs, err := s.Svc.StatementForBranch(r.Context(), s.actor(r), from, to, branch)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -1487,11 +1798,11 @@ func (s *Server) branches(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveBranch(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name    string `json:"name"`
-		Address string `json:"address"`
+	var in service.BranchInput
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "We couldn't read those branch details."})
+		return
 	}
-	_ = readJSON(r, &in)
 	var id primitive.ObjectID
 	if raw := chi.URLParam(r, "id"); raw != "" {
 		var ok bool
@@ -1500,8 +1811,20 @@ func (s *Server) saveBranch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := s.Svc.SaveBranch(r.Context(), s.actor(r), id, in.Name, in.Address)
+	out, err := s.Svc.SaveBranchDetails(r.Context(), s.actor(r), id, in)
 	s.ok(w, out, err)
+}
+
+func (s *Server) deleteBranch(w http.ResponseWriter, r *http.Request) {
+	id, ok := oid(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	if err := s.Svc.DeleteBranch(r.Context(), s.actor(r), id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -1902,4 +2225,13 @@ func parseRange(r *http.Request) (time.Time, time.Time) {
 	from, _ := time.Parse(time.RFC3339, r.URL.Query().Get("from"))
 	to, _ := time.Parse(time.RFC3339, r.URL.Query().Get("to"))
 	return from, to
+}
+
+func parseBranchParam(r *http.Request) primitive.ObjectID {
+	b := strings.TrimSpace(r.URL.Query().Get("branchId"))
+	if b == "" || b == "all" {
+		return primitive.NilObjectID
+	}
+	id, _ := primitive.ObjectIDFromHex(b)
+	return id
 }

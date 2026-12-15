@@ -21,14 +21,17 @@ import (
 )
 
 type MenuPayload struct {
-	Restaurant model.Restaurant `json:"restaurant"`
-	Branch     model.Branch     `json:"branch"`
-	Table      model.Table      `json:"table"`
-	Categories []model.Category `json:"categories"`
-	Items      []model.Item     `json:"items"`
-	Cart       model.Cart       `json:"cart"`
-	Orders     []model.Order    `json:"orders"`
-	Guest      *GuestView       `json:"guest,omitempty"`
+	Restaurant      model.Restaurant     `json:"restaurant"`
+	Branch          model.Branch         `json:"branch"`
+	Table           model.Table          `json:"table"`
+	Categories      []model.Category     `json:"categories"`
+	Items           []model.Item         `json:"items"`
+	Cart            model.Cart           `json:"cart"`
+	Orders          []model.Order        `json:"orders"`
+	Guest           *GuestView           `json:"guest,omitempty"`
+	ServingLabel    string               `json:"servingLabel,omitempty"`
+	ActiveSchedules []model.MenuSchedule `json:"activeSchedules,omitempty"`
+	NextSchedule    *NextScheduleInfo    `json:"nextSchedule,omitempty"`
 }
 
 func publicRestaurant(r model.Restaurant) model.Restaurant {
@@ -61,6 +64,9 @@ func (s *Service) menuCatalog(ctx context.Context, restID primitive.ObjectID) ([
 	if err != nil {
 		return nil, nil, err
 	}
+	for i := range cats {
+		cats[i].Normalize()
+	}
 	// categories are sorted by createdAt in listAll; re-sort by Sort below
 	for i := 1; i < len(cats); i++ {
 		j := i
@@ -85,26 +91,60 @@ func (s *Service) Menu(ctx context.Context, token string, guest *model.GuestProf
 	if err != nil {
 		return MenuPayload{}, err
 	}
-	cats, items, err := s.menuCatalog(ctx, tc.Restaurant.ID)
+	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
+	allCats, allItems, err := s.menuCatalog(ctx, tc.Restaurant.ID)
 	if err != nil {
 		return MenuPayload{}, err
+	}
+	eval := EvaluateMenuSchedules(tc.Restaurant, s.now())
+	catByID := make(map[primitive.ObjectID]*model.Category, len(allCats))
+	for i := range allCats {
+		allCats[i].Normalize()
+		catByID[allCats[i].ID] = &allCats[i]
+	}
+	items := make([]model.Item, 0, len(allItems))
+	catHasVisibleItem := map[primitive.ObjectID]bool{}
+	for _, it := range allItems {
+		it.Normalize()
+		cat := catByID[it.CategoryID]
+		if !ItemVisibleAt(it, cat, eval.ActiveIDs) {
+			continue
+		}
+		if !tc.Restaurant.ShowSoldOut && (it.SoldOut || (it.TrackStock && it.StockRemaining <= 0)) {
+			continue
+		}
+		items = append(items, it)
+		catHasVisibleItem[it.CategoryID] = true
+	}
+	cats := make([]model.Category, 0, len(allCats))
+	for _, c := range allCats {
+		if !CategoryVisibleAt(c, eval.ActiveIDs) {
+			continue
+		}
+		if !catHasVisibleItem[c.ID] {
+			continue
+		}
+		cats = append(cats, c)
 	}
 	cart, err := s.cartFor(ctx, tc)
 	if err != nil {
 		return MenuPayload{}, err
 	}
-	orders, err := s.tableOrders(ctx, tc, items)
+	orders, err := s.tableOrders(ctx, tc, allItems)
 	if err != nil {
 		return MenuPayload{}, err
 	}
 	payload := MenuPayload{
-		Restaurant: publicRestaurant(tc.Restaurant),
-		Branch:     tc.Branch,
-		Table:      tc.Table,
-		Categories: cats,
-		Items:      items,
-		Cart:       cart,
-		Orders:     orders,
+		Restaurant:      publicRestaurant(tc.Restaurant),
+		Branch:          tc.Branch,
+		Table:           tc.Table,
+		Categories:      cats,
+		Items:           items,
+		Cart:            cart,
+		Orders:          orders,
+		ServingLabel:    eval.ServingLabel,
+		ActiveSchedules: eval.Active,
+		NextSchedule:    eval.Next,
 	}
 	if guest != nil {
 		view, err := s.guestView(ctx, tc.Restaurant, *guest, "")
@@ -159,15 +199,20 @@ func (s *Service) tableOrders(ctx context.Context, tc TableContext, catalog []mo
 }
 
 type ItemInput struct {
-	CategoryID  string           `json:"categoryId"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Price       int64            `json:"price"`
-	SoldOut     bool             `json:"soldOut"`
-	Modifiers   []model.ModGroup `json:"modifiers"`
-	Sort        int              `json:"sort"`
-	Active      bool             `json:"active"`
-	PhotoURL    string           `json:"photoUrl"`
+	CategoryID     string           `json:"categoryId"`
+	Name           string           `json:"name"`
+	Description    string           `json:"description"`
+	Price          int64            `json:"price"`
+	SoldOut        bool             `json:"soldOut"`
+	Modifiers      []model.ModGroup `json:"modifiers"`
+	Sort           int              `json:"sort"`
+	Active         bool             `json:"active"`
+	PhotoURL       string           `json:"photoUrl"`
+	TrackStock     bool             `json:"trackStock"`
+	DailyStock     int              `json:"dailyStock"`
+	StockRemaining *int             `json:"stockRemaining,omitempty"`
+	LowStockAt     int              `json:"lowStockAt"`
+	ScheduleIDs    []string         `json:"scheduleIds"`
 }
 
 func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.ObjectID, in ItemInput) (model.Item, error) {
@@ -209,11 +254,40 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 			}
 		}
 	}
+	dailyStock := in.DailyStock
+	if dailyStock < 0 {
+		dailyStock = 0
+	}
+	if dailyStock > 10000 {
+		dailyStock = 10000
+	}
+	lowStockAt := in.LowStockAt
+	if lowStockAt < 0 {
+		lowStockAt = 0
+	}
 	if id.IsZero() {
+		rem := dailyStock
+		if in.StockRemaining != nil {
+			rem = *in.StockRemaining
+			if rem < 0 {
+				rem = 0
+			}
+			if rem > 10000 {
+				rem = 10000
+			}
+		}
+		soldOut := in.SoldOut
+		if in.TrackStock {
+			if lowStockAt == 0 {
+				lowStockAt = 3
+			}
+			soldOut = rem <= 0
+		}
 		item := model.Item{
 			ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, CategoryID: catID,
 			Name: strings.TrimSpace(in.Name), Description: in.Description, Price: in.Price,
-			PhotoURL: in.PhotoURL, Photos: []model.ItemPhoto{}, SoldOut: in.SoldOut, Modifiers: mods, Sort: in.Sort, Active: true,
+			PhotoURL: in.PhotoURL, Photos: []model.ItemPhoto{}, SoldOut: soldOut, Modifiers: mods, Sort: in.Sort, Active: true,
+			TrackStock: in.TrackStock, DailyStock: dailyStock, StockRemaining: rem, LowStockAt: lowStockAt, ScheduleIDs: in.ScheduleIDs,
 		}
 		if !in.Active && in.Name != "" {
 			item.Active = in.Active
@@ -222,6 +296,7 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 		_, err = s.c("items").InsertOne(ctx, item)
 		if err == nil {
 			s.invalidateMenu(ctx, actor.RestaurantID)
+			s.emit(actor.RestaurantID, primitive.NilObjectID, "menu.changed", bson.M{"itemId": item.ID.Hex()})
 		}
 		return item, err
 	}
@@ -268,10 +343,36 @@ func (s *Service) SaveItem(ctx context.Context, actor Actor, id primitive.Object
 	item.Modifiers = mods
 	item.Sort = in.Sort
 	item.Active = in.Active
+	wasTracked := item.TrackStock
+	item.TrackStock = in.TrackStock
+	item.DailyStock = dailyStock
+	if in.StockRemaining != nil {
+		rem := *in.StockRemaining
+		if rem < 0 {
+			rem = 0
+		}
+		if rem > 10000 {
+			rem = 10000
+		}
+		item.StockRemaining = rem
+	} else if !wasTracked && in.TrackStock {
+		item.StockRemaining = dailyStock
+	}
+	if in.TrackStock {
+		if lowStockAt == 0 {
+			lowStockAt = 3
+		}
+		item.LowStockAt = lowStockAt
+		item.SoldOut = item.StockRemaining <= 0
+	} else {
+		item.LowStockAt = lowStockAt
+	}
+	item.ScheduleIDs = in.ScheduleIDs
 	item.Normalize()
 	_, err = s.c("items").ReplaceOne(ctx, bson.M{"_id": id}, item)
 	if err == nil {
 		s.invalidateMenu(ctx, actor.RestaurantID)
+		s.emit(actor.RestaurantID, primitive.NilObjectID, "menu.changed", bson.M{"itemId": item.ID.Hex()})
 		if s.Store != nil {
 			for optID, prev := range oldOptPhotos {
 				if !keptOptIDs[optID] && prev.key != "" {
@@ -556,8 +657,11 @@ func findOptionIndex(groups []model.ModGroup, groupID, optionID string) (int, in
 }
 
 func (s *Service) ListItems(ctx context.Context, actor Actor) ([]model.Item, error) {
-	if err := actor.Need(rbac.MenuView); err != nil {
+	if err := actor.NeedAny(rbac.MenuView, rbac.MenuAvailability); err != nil {
 		return nil, err
+	}
+	if rest, err := s.restaurant(ctx, actor.RestaurantID); err == nil {
+		s.MaybeResetDailyStock(ctx, &rest)
 	}
 	items, err := listAll[model.Item](ctx, s.c("items"), bson.M{"restaurantId": actor.RestaurantID})
 	for i := range items {
@@ -567,6 +671,10 @@ func (s *Service) ListItems(ctx context.Context, actor Actor) ([]model.Item, err
 }
 
 func (s *Service) SaveCategory(ctx context.Context, actor Actor, id primitive.ObjectID, name string, sort int, active bool) (model.Category, error) {
+	return s.SaveCategoryWithSchedules(ctx, actor, id, name, sort, active, nil)
+}
+
+func (s *Service) SaveCategoryWithSchedules(ctx context.Context, actor Actor, id primitive.ObjectID, name string, sort int, active bool, scheduleIDs []string) (model.Category, error) {
 	if err := actor.Need(createOr(id, rbac.MenuCreate, rbac.MenuUpdate)); err != nil {
 		return model.Category{}, err
 	}
@@ -575,10 +683,19 @@ func (s *Service) SaveCategory(ctx context.Context, actor Actor, id primitive.Ob
 		return model.Category{}, E(400, "Give the category a name.")
 	}
 	if id.IsZero() {
-		cat := model.Category{ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, Name: name, Sort: sort, Active: true}
+		cat := model.Category{
+			ID:           primitive.NewObjectID(),
+			RestaurantID: actor.RestaurantID,
+			Name:         name,
+			Sort:         sort,
+			Active:       true,
+			ScheduleIDs:  scheduleIDs,
+		}
+		cat.Normalize()
 		_, err := s.c("categories").InsertOne(ctx, cat)
 		if err == nil {
 			s.invalidateMenu(ctx, actor.RestaurantID)
+			s.emit(actor.RestaurantID, primitive.NilObjectID, "menu.changed", bson.M{"categoryId": cat.ID.Hex()})
 		}
 		return cat, err
 	}
@@ -590,9 +707,14 @@ func (s *Service) SaveCategory(ctx context.Context, actor Actor, id primitive.Ob
 	cat.Name = name
 	cat.Sort = sort
 	cat.Active = active
+	if scheduleIDs != nil {
+		cat.ScheduleIDs = scheduleIDs
+	}
+	cat.Normalize()
 	_, err = s.c("categories").ReplaceOne(ctx, bson.M{"_id": id}, cat)
 	if err == nil {
 		s.invalidateMenu(ctx, actor.RestaurantID)
+		s.emit(actor.RestaurantID, primitive.NilObjectID, "menu.changed", bson.M{"categoryId": cat.ID.Hex()})
 	}
 	return cat, err
 }
@@ -620,10 +742,14 @@ func (s *Service) DeleteCategory(ctx context.Context, actor Actor, id primitive.
 }
 
 func (s *Service) ListCategories(ctx context.Context, actor Actor) ([]model.Category, error) {
-	if err := actor.Need(rbac.MenuView); err != nil {
+	if err := actor.NeedAny(rbac.MenuView, rbac.MenuAvailability); err != nil {
 		return nil, err
 	}
-	return listAll[model.Category](ctx, s.c("categories"), bson.M{"restaurantId": actor.RestaurantID})
+	cats, err := listAll[model.Category](ctx, s.c("categories"), bson.M{"restaurantId": actor.RestaurantID})
+	for i := range cats {
+		cats[i].Normalize()
+	}
+	return cats, err
 }
 
 func (s *Service) SaveTable(ctx context.Context, actor Actor, id primitive.ObjectID, branchID primitive.ObjectID, label string, seats int) (model.Table, error) {
@@ -955,7 +1081,28 @@ func (s *Service) ListStaff(ctx context.Context, actor Actor) ([]model.Staff, er
 	return listAll[model.Staff](ctx, s.c("staff"), filter)
 }
 
+type BranchInput struct {
+	Name            string           `json:"name"`
+	Address         string           `json:"address"`
+	City            string           `json:"city"`
+	Landmark        string           `json:"landmark"`
+	Phone           string           `json:"phone"`
+	WhatsApp        string           `json:"whatsapp"`
+	Email           string           `json:"email"`
+	ManagerName     string           `json:"managerName"`
+	MapsURL         string           `json:"mapsUrl"`
+	GoogleReviewURL string           `json:"googleReviewUrl"`
+	Timezone        string           `json:"timezone"`
+	Hours           []model.DayHours `json:"hours"`
+	Paused          *bool            `json:"paused,omitempty"`
+	IsPrimary       *bool            `json:"isPrimary,omitempty"`
+}
+
 func (s *Service) SaveBranch(ctx context.Context, actor Actor, id primitive.ObjectID, name, address string) (model.Branch, error) {
+	return s.SaveBranchDetails(ctx, actor, id, BranchInput{Name: name, Address: address})
+}
+
+func (s *Service) SaveBranchDetails(ctx context.Context, actor Actor, id primitive.ObjectID, in BranchInput) (model.Branch, error) {
 	if err := actor.Need(createOr(id, rbac.BranchesCreate, rbac.BranchesUpdate)); err != nil {
 		return model.Branch{}, err
 	}
@@ -963,35 +1110,166 @@ func (s *Service) SaveBranch(ctx context.Context, actor Actor, id primitive.Obje
 	if err != nil {
 		return model.Branch{}, err
 	}
-	name = strings.TrimSpace(name)
+	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return model.Branch{}, E(400, "Give the branch a name.")
 	}
+	if len([]rune(name)) > 60 {
+		return model.Branch{}, E(400, "Keep the branch name under 60 characters.")
+	}
+	phone, err := cleanPhone(in.Phone, "Branch phone")
+	if err != nil {
+		return model.Branch{}, err
+	}
+	wa, err := cleanPhone(in.WhatsApp, "Branch WhatsApp")
+	if err != nil {
+		return model.Branch{}, err
+	}
+	email := NormEmail(in.Email)
+	if email != "" && (!strings.Contains(email, "@") || !strings.Contains(email[strings.Index(email, "@"):], ".")) {
+		return model.Branch{}, E(400, "That branch email doesn't look right.")
+	}
+	mapsURL, err := webURL(in.MapsURL, "Google Maps link")
+	if err != nil {
+		return model.Branch{}, err
+	}
+	reviewURL, err := webURL(in.GoogleReviewURL, "Google review link")
+	if err != nil {
+		return model.Branch{}, err
+	}
+	tz := strings.TrimSpace(in.Timezone)
+	if tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return model.Branch{}, E(400, "Choose a valid timezone.")
+		}
+	}
+	var hours []model.DayHours
+	if len(in.Hours) > 0 {
+		hours, err = checkHours(in.Hours)
+		if err != nil {
+			return model.Branch{}, err
+		}
+	} else {
+		hours = []model.DayHours{}
+	}
+
 	if id.IsZero() {
 		if err := s.checkBranchAllowance(ctx, rest, 1); err != nil {
 			return model.Branch{}, err
 		}
-		b := model.Branch{ID: primitive.NewObjectID(), RestaurantID: actor.RestaurantID, Name: name, Address: address, CreatedAt: s.now()}
+		existingCount, _ := s.c("branches").CountDocuments(ctx, bson.M{"restaurantId": actor.RestaurantID})
+		isPrimary := existingCount == 0
+		if in.IsPrimary != nil && *in.IsPrimary {
+			isPrimary = true
+		}
+		b := model.Branch{
+			ID:              primitive.NewObjectID(),
+			RestaurantID:    actor.RestaurantID,
+			Name:            name,
+			Address:         strings.TrimSpace(in.Address),
+			City:            strings.TrimSpace(in.City),
+			Landmark:        strings.TrimSpace(in.Landmark),
+			Phone:           phone,
+			WhatsApp:        wa,
+			Email:           email,
+			ManagerName:     strings.TrimSpace(in.ManagerName),
+			MapsURL:         mapsURL,
+			GoogleReviewURL: reviewURL,
+			Timezone:        tz,
+			Hours:           hours,
+			Paused:          in.Paused != nil && *in.Paused,
+			IsPrimary:       isPrimary,
+			CreatedAt:       s.now(),
+		}
+		if isPrimary {
+			_, _ = s.c("branches").UpdateMany(ctx, bson.M{"restaurantId": actor.RestaurantID}, bson.M{"$set": bson.M{"isPrimary": false}})
+		}
 		_, err = s.c("branches").InsertOne(ctx, b)
+		b.Normalize()
 		return b, err
 	}
+
 	var b model.Branch
 	err = s.c("branches").FindOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID}).Decode(&b)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return b, E(404, "We couldn't find that branch.")
 	}
+	if err != nil {
+		return b, err
+	}
 	b.Name = name
-	b.Address = address
+	b.Address = strings.TrimSpace(in.Address)
+	b.City = strings.TrimSpace(in.City)
+	b.Landmark = strings.TrimSpace(in.Landmark)
+	b.Phone = phone
+	b.WhatsApp = wa
+	b.Email = email
+	b.ManagerName = strings.TrimSpace(in.ManagerName)
+	b.MapsURL = mapsURL
+	b.GoogleReviewURL = reviewURL
+	b.Timezone = tz
+	b.Hours = hours
+	if in.Paused != nil {
+		b.Paused = *in.Paused
+	}
+	if in.IsPrimary != nil && *in.IsPrimary {
+		_, _ = s.c("branches").UpdateMany(ctx, bson.M{"restaurantId": actor.RestaurantID, "_id": bson.M{"$ne": id}}, bson.M{"$set": bson.M{"isPrimary": false}})
+		b.IsPrimary = true
+	}
 	_, err = s.c("branches").ReplaceOne(ctx, bson.M{"_id": id}, b)
 	if err == nil {
 		s.invalidateBranch(ctx, id)
 	}
+	b.Normalize()
 	return b, err
+}
+
+func (s *Service) DeleteBranch(ctx context.Context, actor Actor, id primitive.ObjectID) error {
+	if err := actor.Need(rbac.BranchesUpdate); err != nil {
+		return err
+	}
+	total, err := s.c("branches").CountDocuments(ctx, bson.M{"restaurantId": actor.RestaurantID})
+	if err != nil {
+		return err
+	}
+	if total <= 1 {
+		return E(409, "A restaurant needs at least one branch.")
+	}
+	tablesCount, err := s.c("tables").CountDocuments(ctx, bson.M{"restaurantId": actor.RestaurantID, "branchId": id})
+	if err != nil {
+		return err
+	}
+	if tablesCount > 0 {
+		return E(409, "Move or remove this branch's tables before deleting it.")
+	}
+	activeOrders, err := s.c("orders").CountDocuments(ctx, bson.M{
+		"restaurantId": actor.RestaurantID,
+		"branchId":     id,
+		"$or": []bson.M{
+			{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady, model.OrderAwaitingPayment}}},
+			{"paymentStatus": bson.M{"$ne": model.PayPaid}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if activeOrders > 0 {
+		return E(409, "Finish or cancel active orders at this branch before deleting it.")
+	}
+	res, err := s.c("branches").DeleteOne(ctx, bson.M{"_id": id, "restaurantId": actor.RestaurantID})
+	if err != nil {
+		return err
+	}
+	if res.DeletedCount == 0 {
+		return E(404, "We couldn't find that branch.")
+	}
+	s.invalidateBranch(ctx, id)
+	return nil
 }
 
 // ListBranches is open to the whole team: branch names fill pickers everywhere.
 func (s *Service) ListBranches(ctx context.Context, actor Actor) ([]model.Branch, error) {
-	cur, err := s.c("branches").Find(ctx, bson.M{"restaurantId": actor.RestaurantID}, options.Find().SetSort(bson.D{{Key: "name", Value: 1}}))
+	cur, err := s.c("branches").Find(ctx, bson.M{"restaurantId": actor.RestaurantID}, options.Find().SetSort(bson.D{{Key: "isPrimary", Value: -1}, {Key: "name", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}
@@ -1002,6 +1280,7 @@ func (s *Service) ListBranches(ctx context.Context, actor Actor) ([]model.Branch
 		if err := cur.Decode(&b); err != nil {
 			return nil, err
 		}
+		b.Normalize()
 		out = append(out, b)
 	}
 	return out, cur.Err()

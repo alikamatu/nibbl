@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { shareLinkFor, type IssueCodeResult } from "@/components/coupons/types";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
 import {
   Alert,
@@ -15,19 +17,30 @@ import {
   Textarea,
   useToast,
 } from "@/components/ui";
-import { IconChat, IconCheck, IconSend, IconStar, IconTicket } from "@/components/ui/icons";
-import { shareLinkFor, type IssueCodeResult } from "@/components/coupons/types";
+import {
+  IconChat,
+  IconCheck,
+  IconEdit,
+  IconSend,
+  IconStar,
+  IconTicket,
+} from "@/components/ui/icons";
+import { FEEDBACK_TAGS, feedbackTagLabel } from "@/lib/feedback";
+import { when } from "@/lib/format";
 import { useAccess } from "@/lib/rbac";
 
 type Note = {
   id: string;
+  orderNumber?: string;
   tableLabel: string;
   guestName: string;
   guestProfileId?: string;
   rating: number;
+  tags?: string[];
   comment: string;
   private: boolean;
   status: string;
+  staffNote?: string;
   recoveryCouponCode?: string;
   createdAt?: string;
 };
@@ -36,9 +49,11 @@ export default function FeedbackPage() {
   const toast = useToast();
   const { can } = useAccess();
   const currency = useCurrency();
+  const periodFilter = usePeriodBranch({ defaultPreset: "all" });
 
   const [rows, setRows] = useState<Note[] | null>(null);
   const [filter, setFilter] = useState<"all" | "private" | "kind">("all");
+  const [tagFilter, setTagFilter] = useState<string>("all");
   const [busyId, setBusyId] = useState("");
   const [copiedCode, setCopiedCode] = useState("");
 
@@ -54,8 +69,16 @@ export default function FeedbackPage() {
   const [note, setNote] = useState("");
   const [result, setResult] = useState<IssueCodeResult | null>(null);
 
+  // Staff internal resolution note sheet state
+  const [noting, setNoting] = useState<Note | null>(null);
+  const [staffNoteDraft, setStaffNoteDraft] = useState("");
+  const [markHandledOnSave, setMarkHandledOnSave] = useState(true);
+
+  const queryRef = useRef("");
+  queryRef.current = periodFilter.buildQuery();
+
   const load = useCallback(async () => {
-    const list = await staffApi<Note[]>("/api/feedback");
+    const list = await staffApi<Note[]>(`/api/feedback${queryRef.current}`);
     setRows(list || []);
   }, []);
 
@@ -65,7 +88,23 @@ export default function FeedbackPage() {
       toast.error(errText(e));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [periodFilter.fromIso, periodFilter.toIso, periodFilter.branchId]);
+
+  useEffect(() => {
+    // Live updates when a guest submits feedback over WebSocket (dispatched by LiveAlertCenter).
+    const onLive = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === "feedback.created") {
+        void load();
+      }
+    };
+    window.addEventListener("nibbl:live", onLive);
+    const poll = window.setInterval(() => void load().catch(() => {}), 10_000);
+    return () => {
+      window.removeEventListener("nibbl:live", onLive);
+      window.clearInterval(poll);
+    };
+  }, [load]);
 
   function openRecovery(n: Note) {
     setRecovering(n);
@@ -80,6 +119,34 @@ export default function FeedbackPage() {
       "We're really sorry your last visit didn't meet our standard. Please accept this offer on your next visit — we'd love to make it right."
     );
     setResult(null);
+  }
+
+  function openStaffNote(n: Note) {
+    setNoting(n);
+    setStaffNoteDraft(n.staffNote || "");
+    setMarkHandledOnSave(true);
+  }
+
+  async function saveStaffNote(e: React.FormEvent) {
+    e.preventDefault();
+    if (!noting) return;
+    setBusyId(`note:${noting.id}`);
+    try {
+      await staffApi(`/api/feedback/${noting.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          staffNote: staffNoteDraft.trim(),
+          status: markHandledOnSave ? "seen" : noting.status,
+        }),
+      });
+      await load();
+      setNoting(null);
+      toast.success("Resolution note saved.");
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusyId("");
+    }
   }
 
   async function markSeen(n: Note) {
@@ -149,17 +216,29 @@ export default function FeedbackPage() {
     }
   }
 
-  const shown = (rows || []).filter((n) =>
-    filter === "all" ? true : filter === "private" ? n.private : !n.private
-  );
+  const shown = useMemo(() => {
+    return (rows || []).filter((n) => {
+      if (filter === "private" && !n.private) return false;
+      if (filter === "kind" && n.private) return false;
+      if (tagFilter !== "all" && !(n.tags || []).includes(tagFilter)) return false;
+      return true;
+    });
+  }, [rows, filter, tagFilter]);
+
   const avg = rows?.length ? rows.reduce((s, n) => s + n.rating, 0) / rows.length : 0;
+  const openLowCount = (rows || []).filter((n) => n.private && n.status !== "seen").length;
   const canRecover = can("feedback.update") && can("coupons.issue");
 
   return (
     <>
       <PageHeader
+        eyebrow={
+          <Badge tone="green" live className="normal-case tracking-normal">
+            Live
+          </Badge>
+        }
         title="Feedback"
-        description="Low ratings stay private here so you can respond quickly and win guests back with an apology coupon."
+        description={`Ratings from tables and digital receipts land here live. ${periodFilter.periodLabel} · ${periodFilter.activeBranchName}.`}
         actions={
           <Segmented
             label="Show"
@@ -175,25 +254,66 @@ export default function FeedbackPage() {
           />
         }
       />
+
+      <PeriodBranchBar state={periodFilter} allowAll className="mb-5" />
+
       {rows && rows.length ? (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:max-w-xl">
           <div className="dash-stat">
             <p className="label text-slate">Average</p>
-            <p className="dash-stat-value">{avg.toFixed(1)}</p>
+            <p className="dash-stat-value">{avg.toFixed(1)} ★</p>
           </div>
           <div className="dash-stat">
+            <p className="label text-slate">Total notes</p>
+            <p className="dash-stat-value">{rows.length}</p>
+          </div>
+          <div className="dash-stat col-span-2 sm:col-span-1">
             <p className="label text-slate">Needs a look</p>
-            <p className="dash-stat-value">
-              {rows.filter((n) => n.private && n.status !== "seen").length}
-            </p>
+            <p className="dash-stat-value">{openLowCount}</p>
           </div>
         </div>
       ) : null}
+
+      {rows && rows.length > 0 ? (
+        <div className="mb-5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTagFilter("all")}
+            className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
+              tagFilter === "all"
+                ? "bg-midnight text-white"
+                : "bg-[rgba(11,31,51,0.06)] text-midnight hover:bg-[rgba(11,31,51,0.12)]"
+            }`}
+          >
+            All topics
+          </button>
+          {FEEDBACK_TAGS.map((t) => {
+            const active = tagFilter === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTagFilter(t.key)}
+                className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                  active
+                    ? "bg-midnight text-white"
+                    : "bg-[rgba(11,31,51,0.06)] text-midnight hover:bg-[rgba(11,31,51,0.12)]"
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       {rows === null ? (
         <SkeletonRows rows={3} height={112} />
       ) : shown.length === 0 ? (
         <EmptyState icon={<IconChat size={26} />} title="Nothing here">
-          After paying, guests can rate their visit. Their notes land here.
+          {rows.length > 0
+            ? "No feedback notes match that filter."
+            : "After ordering or opening their digital receipt, guests can rate their visit and their notes appear here live."}
         </EmptyState>
       ) : (
         <ul className="u-surface dash-list overflow-hidden">
@@ -203,7 +323,7 @@ export default function FeedbackPage() {
               className="dash-row flex-col items-stretch gap-3 sm:flex-row sm:items-start"
             >
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   <span
                     className="flex gap-0.5 text-[#f2a93b]"
                     role="img"
@@ -217,14 +337,40 @@ export default function FeedbackPage() {
                       />
                     ))}
                   </span>
-                  <span className="text-[13px] text-slate">
+                  <span className="text-[13px] font-medium text-midnight">
                     {n.guestName || "Guest"} · {n.tableLabel}
                   </span>
-                  {n.status === "seen" ? <Badge tone="neutral">Seen</Badge> : null}
+                  {n.orderNumber ? (
+                    <span className="font-mono text-[12px] text-slate">{n.orderNumber}</span>
+                  ) : null}
+                  {n.createdAt ? (
+                    <span className="text-[12.5px] text-slate">· {when(n.createdAt)}</span>
+                  ) : null}
                 </div>
-                <p className="mt-1.5 text-[15px] leading-[23px]">
+
+                {n.tags && n.tags.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {n.tags.map((t) => (
+                      <Badge key={t} tone={n.private ? "amber" : "blue"}>
+                        {feedbackTagLabel(t)}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+
+                <p className="mt-2 text-[15px] leading-[23px]">
                   {n.comment ? `“${n.comment}”` : <span className="text-slate">No note.</span>}
                 </p>
+
+                {n.staffNote ? (
+                  <div className="mt-2.5 rounded-xl bg-[#f6f8fb] px-3.5 py-2 text-[13px] text-midnight">
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate">
+                      Team note:{" "}
+                    </span>
+                    {n.staffNote}
+                  </div>
+                ) : null}
+
                 {n.recoveryCouponCode ? (
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Badge tone="green">Apology sent · {n.recoveryCouponCode}</Badge>
@@ -246,6 +392,16 @@ export default function FeedbackPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                {can("feedback.update") ? (
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    leading={<IconEdit size={14} />}
+                    onClick={() => openStaffNote(n)}
+                  >
+                    {n.staffNote ? "Edit note" : "Add note"}
+                  </Button>
+                ) : null}
                 {n.private ? (
                   <>
                     {!n.recoveryCouponCode && canRecover ? (
@@ -283,6 +439,50 @@ export default function FeedbackPage() {
         </ul>
       )}
 
+      {/* Internal staff resolution note sheet */}
+      <Sheet
+        open={Boolean(noting)}
+        onClose={() => setNoting(null)}
+        title={noting ? `Team note · ${noting.guestName || noting.tableLabel}` : "Team note"}
+      >
+        <form onSubmit={saveStaffNote} className="grid gap-4" noValidate>
+          {noting?.comment ? (
+            <div className="rounded-2xl bg-[#f6f8fb] px-4 py-3 text-[13.5px] text-midnight">
+              <p className="label text-slate">Guest note ({noting.rating}/5)</p>
+              <p className="mt-1">“{noting.comment}”</p>
+            </div>
+          ) : null}
+          <Field
+            label="Internal resolution note"
+            hint="Only your staff see this — helpful across shift handovers."
+          >
+            <Textarea
+              rows={3}
+              value={staffNoteDraft}
+              onChange={(e) => setStaffNoteDraft(e.target.value)}
+              placeholder="e.g. Spoke with Table 4, replaced cold starter and apologized."
+              maxLength={600}
+              data-autofocus
+            />
+          </Field>
+          {noting?.status !== "seen" ? (
+            <label className="flex items-center gap-2.5 text-[14px] font-medium text-midnight">
+              <input
+                type="checkbox"
+                checked={markHandledOnSave}
+                onChange={(e) => setMarkHandledOnSave(e.target.checked)}
+                className="h-4 w-4 accent-[#0b1f33]"
+              />
+              Mark feedback as handled
+            </label>
+          ) : null}
+          <Button type="submit" size="lg" block loading={busyId === `note:${noting?.id}`}>
+            Save note
+          </Button>
+        </form>
+      </Sheet>
+
+      {/* Service-recovery apology coupon sheet */}
       <Sheet
         open={Boolean(recovering)}
         onClose={() => setRecovering(null)}

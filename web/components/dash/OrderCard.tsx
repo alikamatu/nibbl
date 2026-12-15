@@ -2,7 +2,15 @@
 
 import { useEffect } from "react";
 import { Badge, Button, Portal } from "@/components/ui";
-import { IconChevron, IconClock, IconImage, IconX } from "@/components/ui/icons";
+import {
+  IconChevron,
+  IconClock,
+  IconImage,
+  IconPrinter,
+  IconReceipt,
+  IconSend,
+  IconX,
+} from "@/components/ui/icons";
 import { money, when } from "@/lib/format";
 
 export type OrderModifier = {
@@ -23,6 +31,7 @@ export type OrderLine = {
   lineTotal?: number;
   modifiers?: OrderModifier[];
   notes?: string;
+  done?: boolean;
 };
 
 export type OrderSplit = {
@@ -37,6 +46,7 @@ export type Order = {
   number: string;
   tableLabel: string;
   guestName?: string;
+  guestPhone?: string;
   status: string;
   paymentStatus: string;
   subtotal?: number;
@@ -47,6 +57,9 @@ export type Order = {
   tax?: number;
   total: number;
   createdAt: string;
+  acceptedAt?: string;
+  kitchenPrintedAt?: string;
+  kitchenPrintCount?: number;
   updatedAt?: string;
   lines: OrderLine[];
   splits?: OrderSplit[];
@@ -117,6 +130,9 @@ export type OrderCardProps = {
   paid: (o: Order) => void;
   cancel: (o: Order) => void;
   onZoomPhoto: (photo: LightboxPhoto) => void;
+  onPrintTicket?: (o: Order) => void;
+  onPrintReceipt?: (o: Order) => void;
+  onMoMoPrompt?: (o: Order) => void;
 };
 
 function Actions({
@@ -125,22 +141,36 @@ function Actions({
   busy,
   move,
   paid,
+  onMoMoPrompt,
   className = "",
-}: Pick<OrderCardProps, "o" | "can" | "busy" | "move" | "paid"> & { className?: string }) {
+}: Pick<OrderCardProps, "o" | "can" | "busy" | "move" | "paid" | "onMoMoPrompt"> & {
+  className?: string;
+}) {
   const next = nextStep(o, can);
   const canPay = o.paymentStatus !== "paid" && can("orders.payment");
   if (!next && !canPay) return null;
   return (
-    <div className={`grid grid-cols-2 gap-2 ${className}`}>
+    <div className={`flex flex-wrap gap-2 ${className}`}>
       {next ? (
         <Button
           size="sm"
           variant={next === "served" ? "dark" : "primary"}
           loading={busy === o.id + next}
           onClick={() => move(o, next)}
-          className={canPay ? "" : "col-span-2"}
+          className="min-w-[82px] flex-1 !px-3 !text-[13px]"
         >
           {stepLabel(next)}
+        </Button>
+      ) : null}
+      {canPay && onMoMoPrompt ? (
+        <Button
+          size="sm"
+          variant="lime"
+          leading={<IconSend size={13} />}
+          onClick={() => onMoMoPrompt(o)}
+          className="min-w-[96px] flex-1 !px-2.5 !text-[12.5px]"
+        >
+          MoMo
         </Button>
       ) : null}
       {canPay ? (
@@ -149,9 +179,9 @@ function Actions({
           variant="soft"
           loading={busy === o.id + "paid"}
           onClick={() => paid(o)}
-          className={next ? "" : "col-span-2"}
+          className="min-w-[90px] flex-1 !px-2.5 !text-[12.5px]"
         >
-          Mark paid
+          Cash paid
         </Button>
       ) : null}
     </div>
@@ -165,19 +195,24 @@ function ExpandedDetails({
   can,
   cancel,
   onZoomPhoto,
-}: Pick<OrderCardProps, "o" | "currency" | "busy" | "can" | "cancel" | "onZoomPhoto">) {
+  onPrintTicket,
+  onPrintReceipt,
+}: Pick<
+  OrderCardProps,
+  "o" | "currency" | "busy" | "can" | "cancel" | "onZoomPhoto" | "onPrintTicket" | "onPrintReceipt"
+>) {
   const subtotal =
     o.subtotal ?? o.lines.reduce((sum, l) => sum + (l.lineTotal ?? (l.unitPrice || 0) * l.qty), 0);
   const canCancel = can("orders.cancel") && o.paymentStatus !== "paid" && o.status !== "served";
 
   return (
-    <div className="mt-3.5 grid gap-3.5 border-t border-[rgba(11,31,51,0.07)] pt-3.5">
+    <div className="mt-3.5 grid min-w-0 gap-3 border-t border-[rgba(11,31,51,0.07)] pt-3.5">
       {/* Meta strip */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-slate">
         {o.number ? (
           <span className="font-mono font-semibold text-midnight">{o.number}</span>
         ) : null}
-        {o.guestName ? <span>Guest: {o.guestName}</span> : null}
+        {o.guestName ? <span className="truncate">Guest: {o.guestName}</span> : null}
         <span>Placed {when(o.createdAt)}</span>
         {o.updatedAt && o.updatedAt !== o.createdAt ? (
           <span>Updated {when(o.updatedAt)}</span>
@@ -185,7 +220,7 @@ function ExpandedDetails({
       </div>
 
       {/* Full line-item list with tappable photos, modifiers, and notes */}
-      <ul className="grid gap-2.5">
+      <ul className="grid min-w-0 gap-2">
         {o.lines.map((l, i) => {
           const mods = (l.modifiers || []).filter((m) => m.name);
           const lineAmt = l.lineTotal ?? (l.unitPrice || 0) * l.qty;
@@ -199,12 +234,12 @@ function ExpandedDetails({
           return (
             <li
               key={l.id || `${l.name}-${i}`}
-              className="flex items-start gap-3 rounded-[16px] bg-[#f6f8fb] p-2.5"
+              className="flex min-w-0 items-start gap-2.5 rounded-[14px] bg-[#f6f8fb] p-2.5"
             >
               {l.photoUrl ? (
                 <button
                   type="button"
-                  className="ord-thumb-lg"
+                  className="ord-thumb-lg !h-11 !w-11 !rounded-[11px]"
                   aria-label={`Zoom photo of ${l.name}`}
                   onClick={() =>
                     onZoomPhoto({
@@ -217,26 +252,26 @@ function ExpandedDetails({
                   <img
                     src={l.photoUrl}
                     alt={l.name}
-                    width={52}
-                    height={52}
+                    width={44}
+                    height={44}
                     loading="lazy"
                     decoding="async"
                   />
                 </button>
               ) : (
-                <div className="ord-thumb-lg" aria-hidden="true">
-                  <IconImage size={18} />
+                <div className="ord-thumb-lg !h-11 !w-11 !rounded-[11px]" aria-hidden="true">
+                  <IconImage size={16} />
                 </div>
               )}
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-[14px] font-semibold leading-snug text-midnight">
-                    <span className="mr-1.5 font-mono text-[12px] text-scan">{l.qty}×</span>
+                  <p className="min-w-0 break-words text-[13.5px] font-semibold leading-snug text-midnight">
+                    <span className="mr-1 font-mono text-[12px] text-scan">{l.qty}×</span>
                     {l.name}
                   </p>
                   {lineAmt > 0 ? (
-                    <span className="money shrink-0 text-[13px] font-semibold text-midnight">
+                    <span className="money shrink-0 text-[12.5px] font-semibold text-midnight">
                       {money(lineAmt, currency)}
                     </span>
                   ) : null}
@@ -253,11 +288,13 @@ function ExpandedDetails({
                     {mods.map((m, mi) => (
                       <span
                         key={`${m.optionId || m.name}-${mi}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-midnight shadow-[0_1px_2px_rgba(11,31,51,0.06)]"
+                        className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-midnight shadow-[0_1px_2px_rgba(11,31,51,0.06)]"
                       >
-                        <span>{m.group ? `${m.group}: ${m.name}` : m.name}</span>
+                        <span className="truncate">
+                          {m.group ? `${m.group}: ${m.name}` : m.name}
+                        </span>
                         {m.price ? (
-                          <span className="font-mono text-[10px] text-slate">
+                          <span className="shrink-0 font-mono text-[10px] text-slate">
                             +{money(m.price, currency)}
                           </span>
                         ) : null}
@@ -267,7 +304,7 @@ function ExpandedDetails({
                 ) : null}
 
                 {l.notes ? (
-                  <p className="mt-1.5 rounded-[10px] bg-[#fff6e6] px-2.5 py-1 text-[12px] font-medium text-[#7a4300]">
+                  <p className="mt-1.5 break-words rounded-[10px] bg-[#fff6e6] px-2.5 py-1 text-[12px] font-medium text-[#7a4300]">
                     Note: {l.notes}
                   </p>
                 ) : null}
@@ -330,27 +367,67 @@ function ExpandedDetails({
         </div>
       ) : null}
 
-      {canCancel ? (
-        <div className="flex justify-end">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onPrintTicket ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="soft"
+            leading={<IconPrinter size={13} />}
+            loading={busy === o.id + "print"}
+            onClick={() => onPrintTicket(o)}
+            className="!h-8 !px-2.5 !text-[12px]"
+          >
+            {(o.kitchenPrintCount ?? 0) > 0 ? "Reprint ticket" : "80mm ticket"}
+          </Button>
+        ) : null}
+        {onPrintReceipt ? (
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="!text-[#b91c1c] hover:!bg-[#fee2e2]/60"
+            leading={<IconReceipt size={13} />}
+            loading={busy === o.id + "receipt"}
+            onClick={() => onPrintReceipt(o)}
+            className="!h-8 !px-2.5 !text-[12px]"
+          >
+            Receipt
+          </Button>
+        ) : null}
+        {canCancel ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto !h-8 !px-2.5 !text-[12px] !text-[#b91c1c] hover:!bg-[#fee2e2]/60"
             loading={busy === o.id + "cancel"}
             onClick={() => cancel(o)}
           >
-            Cancel order
+            Cancel
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }
 
 export function OrderCard(props: OrderCardProps) {
-  const { o, expanded, onToggle, nowMs, currency, busy, can, move, paid, cancel, onZoomPhoto } =
-    props;
+  const {
+    o,
+    expanded,
+    onToggle,
+    nowMs,
+    currency,
+    busy,
+    can,
+    move,
+    paid,
+    cancel,
+    onZoomPhoto,
+    onPrintTicket,
+    onPrintReceipt,
+    onMoMoPrompt,
+  } = props;
   const showTimer = o.status === "new" || o.status === "preparing";
   const wait = elapsedWait(o.createdAt, nowMs);
   const totalItems = o.lines.reduce((n, l) => n + l.qty, 0);
@@ -364,31 +441,29 @@ export function OrderCard(props: OrderCardProps) {
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex w-full items-start justify-between gap-2.5 text-left"
+        className="flex w-full min-w-0 items-start justify-between gap-2 text-left"
       >
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className="truncate font-heading text-[18px] font-bold leading-6 tracking-tight text-midnight">
-              {o.tableLabel}
-            </p>
+          <p className="truncate font-heading text-[16.5px] font-bold leading-5 tracking-tight text-midnight">
+            {o.tableLabel}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-slate">
             {showTimer && wait.label ? (
               <span className="ord-timer" data-warn={wait.warn || undefined}>
-                <IconClock size={11} />
+                <IconClock size={10} />
                 {wait.label}
               </span>
             ) : null}
+            {o.number ? <span className="truncate font-mono">{o.number}</span> : null}
+            <span className="whitespace-nowrap">{when(o.createdAt)}</span>
           </div>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-slate">
-            {o.number ? <span className="font-mono">{o.number}</span> : null}
-            <span>{when(o.createdAt)}</span>
-          </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="money text-[14px] font-semibold text-midnight">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="money whitespace-nowrap text-[13.5px] font-semibold text-midnight">
             {money(o.total, currency)}
           </span>
           <span className="ord-chev" aria-hidden="true">
-            <IconChevron size={15} />
+            <IconChevron size={14} />
           </span>
         </div>
       </button>
@@ -405,7 +480,7 @@ export function OrderCard(props: OrderCardProps) {
               onToggle();
             }
           }}
-          className="mt-3 grid cursor-pointer gap-2"
+          className="mt-3 grid min-w-0 cursor-pointer gap-2"
         >
           {previewLines.map((l, i) => {
             const modSummary = (l.modifiers || [])
@@ -413,7 +488,7 @@ export function OrderCard(props: OrderCardProps) {
               .filter(Boolean)
               .join(", ");
             return (
-              <div key={l.id || `${l.name}-${i}`} className="flex items-center gap-2.5">
+              <div key={l.id || `${l.name}-${i}`} className="flex min-w-0 items-center gap-2.5">
                 <div className="ord-thumb">
                   {l.photoUrl ? (
                     <img
@@ -476,6 +551,8 @@ export function OrderCard(props: OrderCardProps) {
             can={can}
             cancel={cancel}
             onZoomPhoto={onZoomPhoto}
+            onPrintTicket={onPrintTicket}
+            onPrintReceipt={onPrintReceipt}
           />
         </div>
       </div>
@@ -490,15 +567,37 @@ export function OrderCard(props: OrderCardProps) {
         </span>
       </div>
 
-      <Actions o={o} can={can} busy={busy} move={move} paid={paid} className="mt-3" />
+      <Actions
+        o={o}
+        can={can}
+        busy={busy}
+        move={move}
+        paid={paid}
+        onMoMoPrompt={onMoMoPrompt}
+        className="mt-3"
+      />
     </article>
   );
 }
 
 /** Expandable list-mode row with dish photo stack and full details reveal. */
 export function OrderListRow(props: OrderCardProps) {
-  const { o, expanded, onToggle, nowMs, currency, busy, can, move, paid, cancel, onZoomPhoto } =
-    props;
+  const {
+    o,
+    expanded,
+    onToggle,
+    nowMs,
+    currency,
+    busy,
+    can,
+    move,
+    paid,
+    cancel,
+    onZoomPhoto,
+    onPrintTicket,
+    onPrintReceipt,
+    onMoMoPrompt,
+  } = props;
   const itemsText = o.lines.map((l) => `${l.qty}× ${l.name}`).join(", ");
   const showTimer = o.status === "new" || o.status === "preparing";
   const wait = elapsedWait(o.createdAt, nowMs);
@@ -560,7 +659,8 @@ export function OrderListRow(props: OrderCardProps) {
             busy={busy}
             move={move}
             paid={paid}
-            className="w-full sm:w-[210px]"
+            onMoMoPrompt={onMoMoPrompt}
+            className="w-full sm:w-[270px]"
           />
         </div>
       </div>
@@ -574,6 +674,8 @@ export function OrderListRow(props: OrderCardProps) {
             can={can}
             cancel={cancel}
             onZoomPhoto={onZoomPhoto}
+            onPrintTicket={onPrintTicket}
+            onPrintReceipt={onPrintReceipt}
           />
         </div>
       </div>

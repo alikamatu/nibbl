@@ -59,12 +59,17 @@ func (s *Service) ProcessDueJobs(ctx context.Context, limit int) (int, error) {
 func (s *Service) RunJobs(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
+	stockTick := time.NewTicker(60 * time.Second)
+	defer stockTick.Stop()
+	s.ProcessDueStockResets(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			_, _ = s.ProcessDueJobs(ctx, 25)
+		case <-stockTick.C:
+			s.ProcessDueStockResets(ctx)
 		}
 	}
 }

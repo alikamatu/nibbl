@@ -170,6 +170,196 @@ func (c *Client) VerifyTransaction(ctx context.Context, reference string) (Verif
 	return parsed.Data, nil
 }
 
+// MoMoChargeInput starts a direct Paystack Mobile Money USSD prompt on the buyer's phone.
+type MoMoChargeInput struct {
+	Email             string
+	Amount            int64 // minor units
+	Currency          string
+	Reference         string
+	Phone             string // Ghana local 10-digit or +233...
+	Provider          string // "mtn" | "vod" | "atl"
+	Subaccount        string
+	TransactionCharge int64
+	Metadata          map[string]any
+}
+
+// MoMoChargeResult is Paystack's response to POST /charge or POST /charge/submit_otp.
+type MoMoChargeResult struct {
+	Status          string `json:"status"` // "pay_offline" | "send_otp" | "success" | "pending" | "failed"
+	Reference       string `json:"reference"`
+	DisplayText     string `json:"displayText"`
+	GatewayResponse string `json:"gatewayResponse,omitempty"`
+	Message         string `json:"message,omitempty"`
+	Mock            bool   `json:"mock,omitempty"`
+}
+
+// NormalizeGhanaMoMoPhone converts 0551234567, +233551234567, or 233551234567
+// into Paystack's 10-digit local format (0551234567).
+func NormalizeGhanaMoMoPhone(raw string) (string, error) {
+	d := digitsOnly(raw)
+	if strings.HasPrefix(d, "233") && len(d) == 12 {
+		d = "0" + d[3:]
+	} else if len(d) == 9 && !strings.HasPrefix(d, "0") {
+		d = "0" + d
+	}
+	if len(d) != 10 || !strings.HasPrefix(d, "0") {
+		return "", fmt.Errorf("Enter a valid 10-digit Ghana Mobile Money number (e.g. 0551234567).")
+	}
+	return d, nil
+}
+
+// DetectGhanaMoMoProvider infers the default Paystack Ghana mobile money provider code
+// ("mtn", "vod", or "atl") from a normalized 10-digit phone prefix.
+func DetectGhanaMoMoProvider(local10 string) string {
+	if len(local10) < 3 {
+		return ""
+	}
+	switch local10[:3] {
+	case "024", "025", "053", "054", "055", "059":
+		return "mtn"
+	case "020", "050":
+		return "vod"
+	case "026", "027", "056", "057":
+		return "atl"
+	default:
+		return ""
+	}
+}
+
+// NormalizeMoMoProvider maps user/UI names to Paystack Charge API provider codes.
+func NormalizeMoMoProvider(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "mtn", "mtn_momo", "mtn momo":
+		return "mtn"
+	case "vod", "vodafone", "telecel", "telecel_cash":
+		return "vod"
+	case "atl", "tgo", "airteltigo", "at", "atmoney":
+		return "atl"
+	default:
+		return ""
+	}
+}
+
+type chargeAPIResponse struct {
+	Status  bool   `json:"status"`
+	Message string `json:"message"`
+	Data    struct {
+		Status          string `json:"status"`
+		Reference       string `json:"reference"`
+		DisplayText     string `json:"display_text"`
+		GatewayResponse string `json:"gateway_response"`
+	} `json:"data"`
+}
+
+// ChargeMobileMoney sends a direct Paystack Mobile Money prompt to the buyer's handset.
+func (c *Client) ChargeMobileMoney(ctx context.Context, in MoMoChargeInput) (MoMoChargeResult, error) {
+	phone, err := NormalizeGhanaMoMoPhone(in.Phone)
+	if err != nil {
+		return MoMoChargeResult{}, err
+	}
+	provider := NormalizeMoMoProvider(in.Provider)
+	if provider == "" {
+		provider = DetectGhanaMoMoProvider(phone)
+	}
+	if provider == "" {
+		return MoMoChargeResult{}, fmt.Errorf("Select the guest's Mobile Money network (MTN, Telecel, or ATMoney).")
+	}
+	if c.Mock() {
+		return MoMoChargeResult{
+			Status:      "pay_offline",
+			Reference:   in.Reference,
+			DisplayText: fmt.Sprintf("Test MoMo prompt sent to %s (%s). Tap Simulate Approval to complete.", phone, strings.ToUpper(provider)),
+			Message:     "Charge attempted (mock)",
+			Mock:        true,
+		}, nil
+	}
+	currency := strings.ToUpper(strings.TrimSpace(in.Currency))
+	if currency == "" {
+		currency = strings.ToUpper(strings.TrimSpace(c.Currency))
+	}
+	if currency == "" {
+		currency = "GHS"
+	}
+	body := map[string]any{
+		"email":     in.Email,
+		"amount":    in.Amount,
+		"currency":  currency,
+		"reference": in.Reference,
+		"mobile_money": map[string]string{
+			"phone":    phone,
+			"provider": provider,
+		},
+	}
+	if sub := strings.TrimSpace(in.Subaccount); sub != "" {
+		body["subaccount"] = sub
+		body["bearer"] = "subaccount"
+		txCharge := in.TransactionCharge
+		if txCharge < 0 {
+			txCharge = 0
+		}
+		body["transaction_charge"] = txCharge
+	}
+	if len(in.Metadata) > 0 {
+		body["metadata"] = in.Metadata
+	}
+	var parsed chargeAPIResponse
+	if err := c.do(ctx, http.MethodPost, "/charge", body, &parsed); err != nil {
+		return MoMoChargeResult{}, err
+	}
+	if !parsed.Status {
+		return MoMoChargeResult{}, fmt.Errorf("%s", firstNonEmpty(parsed.Data.GatewayResponse, firstNonEmpty(parsed.Message, "Paystack could not send the Mobile Money prompt.")))
+	}
+	status := strings.ToLower(strings.TrimSpace(parsed.Data.Status))
+	if status == "" {
+		status = "pending"
+	}
+	return MoMoChargeResult{
+		Status:          status,
+		Reference:       firstNonEmpty(parsed.Data.Reference, in.Reference),
+		DisplayText:     firstNonEmpty(parsed.Data.DisplayText, parsed.Message),
+		GatewayResponse: parsed.Data.GatewayResponse,
+		Message:         parsed.Message,
+	}, nil
+}
+
+// SubmitChargeOTP submits a Mobile Money voucher or SMS OTP (e.g. Telecel Cash) to Paystack.
+func (c *Client) SubmitChargeOTP(ctx context.Context, reference, otp string) (MoMoChargeResult, error) {
+	otp = strings.TrimSpace(otp)
+	if otp == "" {
+		return MoMoChargeResult{}, fmt.Errorf("Enter the OTP or voucher code from the guest.")
+	}
+	if c.Mock() {
+		return MoMoChargeResult{
+			Status:      "success",
+			Reference:   reference,
+			DisplayText: "Test OTP verified.",
+			Mock:        true,
+		}, nil
+	}
+	var parsed chargeAPIResponse
+	err := c.do(ctx, http.MethodPost, "/charge/submit_otp", map[string]string{
+		"otp":       otp,
+		"reference": reference,
+	}, &parsed)
+	if err != nil {
+		return MoMoChargeResult{}, err
+	}
+	if !parsed.Status {
+		return MoMoChargeResult{}, fmt.Errorf("%s", firstNonEmpty(parsed.Data.GatewayResponse, firstNonEmpty(parsed.Message, "That OTP or voucher code was rejected.")))
+	}
+	status := strings.ToLower(strings.TrimSpace(parsed.Data.Status))
+	if status == "" {
+		status = "pending"
+	}
+	return MoMoChargeResult{
+		Status:          status,
+		Reference:       firstNonEmpty(parsed.Data.Reference, reference),
+		DisplayText:     firstNonEmpty(parsed.Data.DisplayText, parsed.Message),
+		GatewayResponse: parsed.Data.GatewayResponse,
+		Message:         parsed.Message,
+	}, nil
+}
+
 // Bank is a settlement bank or mobile money provider supported by Paystack.
 type Bank struct {
 	Name     string `json:"name"`

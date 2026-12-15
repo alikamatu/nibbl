@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
 import {
   Alert,
@@ -10,6 +11,7 @@ import {
   ChipGroup,
   EmptyState,
   Input,
+  Select,
   SkeletonRows,
   useToast,
 } from "@/components/ui";
@@ -39,23 +41,32 @@ function csvCell(v: unknown): string {
   return s;
 }
 
+const SORT_OPTIONS = [
+  { value: "recent", label: "Sort: Most recent" },
+  { value: "spend", label: "Sort: Highest spend" },
+  { value: "visits", label: "Sort: Most visits" },
+];
+
 export default function CustomersPage() {
   const currency = useCurrency();
   const toast = useToast();
+  const periodFilter = usePeriodBranch({ defaultPreset: "all" });
   const [rows, setRows] = useState<Customer[] | null>(null);
   const [q, setQ] = useState("");
   const [tag, setTag] = useState("");
+  const [sortBy, setSortBy] = useState("recent");
   const [err, setErr] = useState("");
 
   // Search and filter as you type, a beat after the last key.
   useEffect(() => {
     const t = setTimeout(
       () => {
-        const params = new URLSearchParams();
-        if (q.trim()) params.set("q", q.trim());
-        if (tag) params.set("tag", tag);
-        const qs = params.toString();
-        staffApi<Customer[]>(`/api/customers${qs ? `?${qs}` : ""}`)
+        const qs = periodFilter.buildQuery({
+          q: q.trim() || undefined,
+          tag: tag || undefined,
+          sort: sortBy,
+        });
+        staffApi<Customer[]>(`/api/customers${qs}`)
           .then((r) => {
             setRows(r);
             setErr("");
@@ -65,7 +76,21 @@ export default function CustomersPage() {
       q ? 250 : 0
     );
     return () => clearTimeout(t);
-  }, [q, tag]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, tag, sortBy, periodFilter.fromIso, periodFilter.toIso, periodFilter.branchId]);
+
+  const stats = useMemo(() => {
+    const list = rows ?? [];
+    let returning = 0;
+    let totalSpend = 0;
+    let optedIn = 0;
+    for (const c of list) {
+      if (c.visitCount >= 2) returning++;
+      totalSpend += c.totalSpend || 0;
+      if (c.consent) optedIn++;
+    }
+    return { total: list.length, returning, totalSpend, optedIn };
+  }, [rows]);
 
   function exportCsv() {
     if (!rows || rows.length === 0) return;
@@ -112,7 +137,7 @@ export default function CustomersPage() {
     <>
       <PageHeader
         title="Customers"
-        description="Guests who shared a phone number or email on the menu, at checkout, or after paying."
+        description={`Guests who shared a phone number or email. ${periodFilter.periodLabel} · ${periodFilter.activeBranchName}.`}
         actions={
           <Button
             variant="soft"
@@ -125,6 +150,51 @@ export default function CustomersPage() {
           </Button>
         }
       />
+
+      <PeriodBranchBar
+        state={periodFilter}
+        allowAll
+        className="mb-4"
+        extra={
+          <Select
+            size="sm"
+            aria-label="Sort customers"
+            sheetTitle="Sort customers"
+            value={sortBy}
+            onChange={setSortBy}
+            options={SORT_OPTIONS}
+            className="min-w-[165px]"
+          />
+        }
+      />
+
+      {rows !== null ? (
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="dash-stat">
+            <p className="label text-slate">Total guests</p>
+            <p className="dash-stat-value">{stats.total}</p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Returning guests</p>
+            <p className="dash-stat-value">
+              {stats.returning}
+              {stats.total > 0 ? (
+                <span className="ml-1.5 font-mono text-xs font-medium text-slate">
+                  ({Math.round((stats.returning / stats.total) * 100)}%)
+                </span>
+              ) : null}
+            </p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Combined spend</p>
+            <p className="dash-stat-value money">{money(stats.totalSpend, currency)}</p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Marketing opted-in</p>
+            <p className="dash-stat-value text-scan">{stats.optedIn}</p>
+          </div>
+        </div>
+      ) : null}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="sm:w-full sm:max-w-md">
           <Input

@@ -109,6 +109,13 @@ export default function ItemPage() {
     );
 
   const cur = data.restaurant.currency;
+  const maxQty = item.trackStock ? Math.max(1, Math.min(20, item.stockRemaining ?? 1)) : 20;
+  const lowStock = Boolean(
+    !item.soldOut &&
+    item.trackStock &&
+    (item.stockRemaining ?? 0) > 0 &&
+    (item.stockRemaining ?? 0) <= (item.lowStockAt || 3)
+  );
   const extras = item.modifiers.reduce(
     (sum, g) =>
       sum +
@@ -188,6 +195,11 @@ export default function ItemPage() {
       {item.description ? (
         <p className="mt-2 text-[16px] leading-[25px] text-slate">{item.description}</p>
       ) : null}
+      {lowStock ? (
+        <div className="mt-2.5">
+          <Badge tone="amber">Only {item.stockRemaining} left today</Badge>
+        </div>
+      ) : null}
 
       {item.soldOut ? (
         <Alert tone="warning" className="mt-6">
@@ -253,9 +265,9 @@ export default function ItemPage() {
               <Stepper
                 size="sm"
                 label={`Quantity of ${item.name}`}
-                value={qty}
+                value={Math.min(qty, maxQty)}
                 min={1}
-                max={20}
+                max={maxQty}
                 onChange={setQty}
               />
               <Button className="min-w-0 flex-1" loading={busy} onClick={add}>

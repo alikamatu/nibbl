@@ -181,3 +181,90 @@ func TestLiveInitializeVerifyAndSubaccount(t *testing.T) {
 		t.Fatalf("update subaccount failed: %+v %s %s %v", updated, seenMethod, seenPath, err)
 	}
 }
+
+func TestDirectMoMoChargeAndPhoneHelpers(t *testing.T) {
+	// Ghana phone normalization + network detection
+	cases := []struct {
+		raw, wantPhone, wantProv string
+	}{
+		{"055 123 4567", "0551234567", "mtn"},
+		{"+233241112222", "0241112222", "mtn"},
+		{"233201234567", "0201234567", "vod"},
+		{"027-999-8888", "0279998888", "atl"},
+	}
+	for _, tc := range cases {
+		p, err := NormalizeGhanaMoMoPhone(tc.raw)
+		if err != nil || p != tc.wantPhone {
+			t.Fatalf("NormalizeGhanaMoMoPhone(%q) = %q, %v; want %q", tc.raw, p, err, tc.wantPhone)
+		}
+		if got := DetectGhanaMoMoProvider(p); got != tc.wantProv {
+			t.Fatalf("DetectGhanaMoMoProvider(%q) = %q, want %q", p, got, tc.wantProv)
+		}
+	}
+	if _, err := NormalizeGhanaMoMoPhone("12345"); err == nil {
+		t.Fatal("expected error for short phone")
+	}
+
+	// Live HTTP /charge & /charge/submit_otp with subaccount split
+	var seenPath string
+	var seenBody map[string]any
+	c := &Client{
+		Secret:   "sk_live_momo",
+		Mode:     "live",
+		Currency: "GHS",
+		BaseURL:  "https://api.paystack.co",
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			seenPath = r.URL.Path
+			seenBody = nil
+			if r.Body != nil {
+				_ = json.NewDecoder(r.Body).Decode(&seenBody)
+			}
+			switch r.URL.Path {
+			case "/charge":
+				return jsonResp(200, map[string]any{
+					"status":  true,
+					"message": "Charge attempted",
+					"data": map[string]any{
+						"status":       "pay_offline",
+						"reference":    "nibbl_momo_1",
+						"display_text": "Please enter your MoMo PIN on your phone",
+					},
+				}), nil
+			case "/charge/submit_otp":
+				return jsonResp(200, map[string]any{
+					"status":  true,
+					"message": "Charge attempted",
+					"data": map[string]any{
+						"status":           "success",
+						"reference":        "nibbl_momo_1",
+						"gateway_response": "Approved",
+					},
+				}), nil
+			default:
+				return jsonResp(404, map[string]any{"status": false}), nil
+			}
+		})},
+	}
+
+	res, err := c.ChargeMobileMoney(context.Background(), MoMoChargeInput{
+		Email:             "momo-0551234567@nibbl.menu",
+		Amount:            4500,
+		Currency:          "GHS",
+		Reference:         "nibbl_momo_1",
+		Phone:             "+233 55 123 4567",
+		Subaccount:        "ACCT_live_999",
+		TransactionCharge: 68,
+	})
+	if err != nil || res.Status != "pay_offline" || seenPath != "/charge" {
+		t.Fatalf("ChargeMobileMoney failed: %+v %v %s", res, err, seenPath)
+	}
+	mm, _ := seenBody["mobile_money"].(map[string]any)
+	if mm["phone"] != "0551234567" || mm["provider"] != "mtn" || seenBody["subaccount"] != "ACCT_live_999" || seenBody["transaction_charge"] != float64(68) {
+		t.Fatalf("unexpected /charge payload: %+v", seenBody)
+	}
+
+	otpRes, err := c.SubmitChargeOTP(context.Background(), "nibbl_momo_1", "123456")
+	if err != nil || otpRes.Status != "success" || seenPath != "/charge/submit_otp" {
+		t.Fatalf("SubmitChargeOTP failed: %+v %v %s", otpRes, err, seenPath)
+	}
+}

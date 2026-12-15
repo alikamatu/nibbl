@@ -16,6 +16,7 @@ import {
 import { IconCheck, IconImage, IconPlus, IconX } from "@/components/ui/icons";
 import { ACCEPTED_IMAGE_ATTR, optimizeImageFile } from "@/lib/image";
 import { useAccess } from "@/lib/rbac";
+import { formatMin12h, type MenuSchedule } from "@/components/menu/MenuControlPanel";
 
 export type ItemPhoto = { id: string; url: string };
 
@@ -47,9 +48,14 @@ export type MenuItem = {
   modifiers: ModGroup[];
   sort?: number;
   active: boolean;
+  trackStock?: boolean;
+  dailyStock?: number;
+  stockRemaining?: number;
+  lowStockAt?: number;
+  scheduleIds?: string[];
 };
 
-export type MenuCat = { id: string; name: string; sort: number };
+export type MenuCat = { id: string; name: string; sort: number; scheduleIds?: string[] };
 
 const MAX_PHOTOS = 6;
 const uid = () => `tmp_${Math.random().toString(36).slice(2, 10)}`;
@@ -60,12 +66,14 @@ const parsePrice = (raw: string) =>
 export function ItemEditorSheet({
   item,
   cats,
+  schedules = [],
   currency,
   onClose,
   onSaved,
 }: {
   item: MenuItem | null;
   cats: MenuCat[];
+  schedules?: MenuSchedule[];
   currency: string;
   onClose: () => void;
   onSaved: (updated: MenuItem) => void;
@@ -77,6 +85,11 @@ export function ItemEditorSheet({
   const [price, setPrice] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [soldOut, setSoldOut] = useState(false);
+  const [trackStock, setTrackStock] = useState(false);
+  const [dailyStock, setDailyStock] = useState("20");
+  const [stockRemaining, setStockRemaining] = useState("20");
+  const [lowStockAt, setLowStockAt] = useState("3");
+  const [scheduleIds, setScheduleIds] = useState<string[]>([]);
   const [photos, setPhotos] = useState<ItemPhoto[]>([]);
   const [modifiers, setModifiers] = useState<ModGroup[]>([]);
   const [busy, setBusy] = useState("");
@@ -89,6 +102,11 @@ export function ItemEditorSheet({
     setPrice(fmtPrice(item.price));
     setCategoryId(item.categoryId);
     setSoldOut(item.soldOut);
+    setTrackStock(Boolean(item.trackStock));
+    setDailyStock(String(item.dailyStock ?? 20));
+    setStockRemaining(String(item.stockRemaining ?? item.dailyStock ?? 20));
+    setLowStockAt(String(item.lowStockAt ?? 3));
+    setScheduleIds(item.scheduleIds || []);
     setPhotos(
       item.photos?.length
         ? item.photos
@@ -139,6 +157,10 @@ export function ItemEditorSheet({
       }))
       .filter((g) => g.name !== "" && g.options.length > 0);
 
+    const parsedDaily = Math.max(0, Math.min(10000, parseInt(dailyStock || "0", 10) || 0));
+    const parsedRem = Math.max(0, Math.min(10000, parseInt(stockRemaining || "0", 10) || 0));
+    const parsedLow = Math.max(0, Math.min(1000, parseInt(lowStockAt || "3", 10) || 0));
+
     const updated = await staffApi<MenuItem>(`/api/items/${item.id}`, {
       method: "PATCH",
       body: JSON.stringify({
@@ -146,10 +168,15 @@ export function ItemEditorSheet({
         name: name.trim(),
         description: description.trim(),
         price: Math.round(parsedPrice * 100),
-        soldOut,
+        soldOut: trackStock ? parsedRem <= 0 : soldOut,
         modifiers: cleanMods,
         sort: item.sort ?? 9,
         active: true,
+        trackStock,
+        dailyStock: parsedDaily,
+        stockRemaining: parsedRem,
+        lowStockAt: parsedLow,
+        scheduleIds,
       }),
     });
     syncFromServer(updated);
@@ -498,8 +525,109 @@ export function ItemEditorSheet({
             label="Available today"
             description="Turn off to mark the whole dish sold out."
             checked={!soldOut}
-            onChange={(avail) => setSoldOut(!avail)}
+            onChange={(avail) => {
+              setSoldOut(!avail);
+              if (trackStock && !avail) setStockRemaining("0");
+              if (trackStock && avail && (parseInt(stockRemaining || "0", 10) || 0) <= 0) {
+                setStockRemaining(String(Math.max(1, parseInt(dailyStock || "1", 10) || 1)));
+              }
+            }}
           />
+        </section>
+
+        {/* Daily stock & meal schedule */}
+        <section className="grid gap-4 border-t border-[rgba(11,31,51,0.08)] pt-5">
+          <Switch
+            card
+            label="Track daily stock count"
+            description="Automatically counts down as orders come in and marks sold out at 0."
+            checked={trackStock}
+            onChange={(next) => {
+              setTrackStock(next);
+              if (next && (!dailyStock || dailyStock === "0")) {
+                setDailyStock("20");
+                setStockRemaining("20");
+              }
+            }}
+          />
+          {trackStock ? (
+            <div className="grid grid-cols-3 gap-3 rounded-[18px] bg-[rgba(11,31,51,0.035)] p-3.5">
+              <Field label="Daily par" hint="Resets to this">
+                <Input
+                  inputMode="numeric"
+                  value={dailyStock}
+                  onChange={(e) => setDailyStock(e.target.value.replace(/\D/g, ""))}
+                  maxLength={5}
+                />
+              </Field>
+              <Field label="Left today" hint="0 = sold out">
+                <Input
+                  inputMode="numeric"
+                  value={stockRemaining}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/\D/g, "");
+                    setStockRemaining(v);
+                    setSoldOut((parseInt(v || "0", 10) || 0) <= 0);
+                  }}
+                  maxLength={5}
+                />
+              </Field>
+              <Field label="Low badge" hint="“Only X left”">
+                <Input
+                  inputMode="numeric"
+                  value={lowStockAt}
+                  onChange={(e) => setLowStockAt(e.target.value.replace(/\D/g, ""))}
+                  maxLength={3}
+                />
+              </Field>
+            </div>
+          ) : null}
+
+          {schedules.length > 0 ? (
+            <div>
+              <p className="u-label">Serving schedule override</p>
+              <p className="u-hint mb-2">
+                Leave empty to inherit the category&apos;s schedule. Pick schedules below to serve
+                this dish only at specific meal times.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setScheduleIds([])}
+                  className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition ${
+                    scheduleIds.length === 0
+                      ? "bg-midnight text-white"
+                      : "bg-[rgba(11,31,51,0.06)] text-midnight hover:bg-[rgba(11,31,51,0.1)]"
+                  }`}
+                >
+                  Inherit category
+                </button>
+                {schedules.map((sc) => {
+                  const picked = scheduleIds.includes(sc.id);
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() =>
+                        setScheduleIds((prev) =>
+                          prev.includes(sc.id)
+                            ? prev.filter((id) => id !== sc.id)
+                            : [...prev, sc.id]
+                        )
+                      }
+                      className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition ${
+                        picked
+                          ? "bg-blue text-white"
+                          : "bg-[rgba(11,31,51,0.06)] text-midnight hover:bg-[rgba(11,31,51,0.1)]"
+                      }`}
+                    >
+                      {sc.name} · {formatMin12h(sc.startMin)}–{formatMin12h(sc.endMin)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </section>
 
         {/* Flavors & options */}

@@ -1,0 +1,352 @@
+/* Nibbl Floor Plan & POS Workstation — signature Midnight/Scan/Lime design language. */
+
+.fl-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  background:
+    radial-gradient(65% 120% at 100% 0%, rgba(46, 91, 255, 0.52), transparent 62%),
+    radial-gradient(50% 90% at 0% 100%, rgba(200, 243, 77, 0.14), transparent 55%), #0b1f33;
+  padding: 20px;
+  color: #ffffff;
+  box-shadow: 0 22px 46px -24px rgba(11, 31, 51, 0.45);
+}
+
+@media (min-width: 640px) {
+  .fl-hero {
+    padding: 24px 26px;
+  }
+}
+
+.fl-kpi {
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 13px 15px;
+  backdrop-filter: blur(8px);
+}
+
+.fl-workspace {
+  display: grid;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (min-width: 1200px) {
+  .fl-workspace {
+    grid-template-columns: minmax(0, 1fr) 392px;
+  }
+}
+
+/* ---------- Architectural 2D Floor Canvas ---------- */
+
+.fl-room-shell {
+  border-radius: 28px;
+  background: #ffffff;
+  border: 1px solid rgba(11, 31, 51, 0.08);
+  box-shadow: var(--ui-shadow-1);
+  overflow: hidden;
+}
+
+.fl-room-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(11, 31, 51, 0.07);
+  background: #fbfcfe;
+}
+
+.fl-canvas {
+  position: relative;
+  min-height: 560px;
+  background-color: #f4f7fb;
+  background-image: radial-gradient(rgba(11, 31, 51, 0.11) 1.15px, transparent 1.15px);
+  background-size: 24px 24px;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.fl-canvas[data-editing="true"] {
+  background-color: #eef3ff;
+  background-image:
+    linear-gradient(to right, rgba(46, 91, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(46, 91, 255, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.fl-room-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid rgba(11, 31, 51, 0.07);
+  background: #ffffff;
+}
+
+.fl-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* ---------- Tactile Top-Down Table Furniture ---------- */
+
+.fl-seat-wrap {
+  position: absolute;
+  cursor: pointer;
+  user-select: none;
+  padding: 12px;
+  transition: transform 0.2s var(--ui-ease);
+}
+
+.fl-seat-wrap:hover {
+  transform: translateY(-2px);
+}
+
+.fl-seat-wrap[data-editing="true"] {
+  cursor: grab;
+}
+
+.fl-seat-wrap[data-dragging="true"] {
+  cursor: grabbing;
+  z-index: 25;
+  transform: scale(1.06);
+}
+
+.fl-chair {
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(11, 31, 51, 0.16);
+  transition: background-color 0.2s ease;
+  pointer-events: none;
+}
+
+.fl-seat-wrap[data-state="occupied"] .fl-chair {
+  background: rgba(46, 91, 255, 0.45);
+}
+
+.fl-seat-wrap[data-state="unpaid"] .fl-chair {
+  background: rgba(217, 119, 6, 0.5);
+}
+
+.fl-seat-wrap[data-state="calling"] .fl-chair {
+  background: rgba(220, 38, 38, 0.6);
+}
+
+.fl-table-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 10px 10px;
+  border-radius: 22px;
+  background: #ffffff;
+  color: #0b1f33;
+  border: 2px solid rgba(11, 31, 51, 0.14);
+  box-shadow:
+    0 10px 24px -14px rgba(11, 31, 51, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition:
+    border-color 0.2s var(--ui-ease),
+    box-shadow 0.2s var(--ui-ease),
+    background 0.2s var(--ui-ease);
+}
+
+.fl-seat-wrap[data-shape="round"] .fl-table-body {
+  border-radius: 999px;
+}
+
+.fl-seat-wrap[data-selected="true"] .fl-table-body {
+  box-shadow:
+    0 0 0 4px rgba(46, 91, 255, 0.26),
+    0 16px 30px -12px rgba(46, 91, 255, 0.42);
+}
+
+.fl-seat-wrap[data-state="occupied"] .fl-table-body {
+  background:
+    radial-gradient(100% 90% at 100% 100%, rgba(46, 91, 255, 0.52), transparent 62%), #0b1f33;
+  color: #ffffff;
+  border-color: #2e5bff;
+}
+
+.fl-seat-wrap[data-state="unpaid"] .fl-table-body {
+  background:
+    radial-gradient(100% 90% at 100% 100%, rgba(245, 158, 11, 0.26), transparent 65%), #fffdf4;
+  color: #0b1f33;
+  border-color: #d97706;
+}
+
+.fl-seat-wrap[data-state="calling"] .fl-table-body {
+  background:
+    radial-gradient(100% 90% at 100% 100%, rgba(220, 38, 38, 0.45), transparent 65%), #7f1d1d;
+  color: #ffffff;
+  border-color: #ef4444;
+  animation: flCallPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes flCallPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px rgba(239, 68, 68, 0.48),
+      0 14px 28px -10px rgba(220, 38, 38, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 9px rgba(239, 68, 68, 0.12),
+      0 14px 28px -10px rgba(220, 38, 38, 0.25);
+  }
+}
+
+/* ---------- Grid Cards (matching Nibbl dash-qr richness) ---------- */
+
+.fl-grid-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  padding: 18px;
+  border-radius: 24px;
+  background: #ffffff;
+  color: #0b1f33;
+  border: 2px solid rgba(11, 31, 51, 0.09);
+  box-shadow: var(--ui-shadow-1);
+  cursor: pointer;
+  transition:
+    transform 0.2s var(--ui-ease),
+    border-color 0.2s var(--ui-ease),
+    box-shadow 0.2s var(--ui-ease);
+}
+
+.fl-grid-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 34px -20px rgba(11, 31, 51, 0.35);
+}
+
+.fl-grid-card[data-selected="true"] {
+  box-shadow: 0 0 0 3px rgba(46, 91, 255, 0.28);
+}
+
+.fl-grid-card[data-state="occupied"] {
+  background:
+    radial-gradient(90% 80% at 100% 100%, rgba(46, 91, 255, 0.48), transparent 62%), #0b1f33;
+  color: #ffffff;
+  border-color: #2e5bff;
+}
+
+.fl-grid-card[data-state="unpaid"] {
+  background:
+    radial-gradient(90% 80% at 100% 100%, rgba(245, 158, 11, 0.2), transparent 62%), #fffdf5;
+  border-color: #d97706;
+}
+
+.fl-grid-card[data-state="calling"] {
+  background:
+    radial-gradient(90% 80% at 100% 100%, rgba(239, 68, 68, 0.5), transparent 62%), #7f1d1d;
+  color: #ffffff;
+  border-color: #ef4444;
+  animation: flCallPulse 1.6s ease-in-out infinite;
+}
+
+/* ---------- Inspector & POS Register Rail ---------- */
+
+.fl-inspector {
+  border-radius: 28px;
+  background: #ffffff;
+  border: 1px solid rgba(11, 31, 51, 0.08);
+  box-shadow: var(--ui-shadow-1);
+  overflow: hidden;
+}
+
+.fl-inspector-head {
+  background:
+    radial-gradient(95% 85% at 100% 100%, rgba(46, 91, 255, 0.52), transparent 62%), #0b1f33;
+  color: #ffffff;
+  padding: 20px;
+}
+
+.pos-workspace {
+  display: grid;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (min-width: 1120px) {
+  .pos-workspace {
+    grid-template-columns: minmax(0, 1fr) 410px;
+  }
+}
+
+.pos-dish {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 1.5px solid rgba(11, 31, 51, 0.08);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--ui-shadow-1);
+  transition:
+    transform 0.16s var(--ui-ease),
+    border-color 0.2s var(--ui-ease),
+    box-shadow 0.2s var(--ui-ease);
+}
+
+.pos-dish:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: #2e5bff;
+  box-shadow: 0 14px 26px -18px rgba(46, 91, 255, 0.5);
+}
+
+.pos-dish:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.pos-dish[data-in-cart="true"] {
+  border-color: #2e5bff;
+  box-shadow: 0 0 0 2px rgba(46, 91, 255, 0.16);
+}
+
+.pos-rail {
+  position: sticky;
+  top: 20px;
+  border-radius: 28px;
+  background: radial-gradient(85% 65% at 100% 0%, rgba(46, 91, 255, 0.4), transparent 55%), #0b1f33;
+  color: #ffffff;
+  padding: 20px;
+  box-shadow: 0 26px 56px -28px rgba(11, 31, 51, 0.55);
+}
+
+.pos-rail-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.pos-rail-line:last-child {
+  border-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-seat-wrap[data-state="calling"] .fl-table-body,
+  .fl-grid-card[data-state="calling"] {
+    animation: none;
+  }
+}

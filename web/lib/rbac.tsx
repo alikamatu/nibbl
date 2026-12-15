@@ -30,7 +30,7 @@ export type Role = {
   assignable: boolean;
 };
 
-type Access = { role: string; roleName: string; permissions: string[] };
+type Access = { role: string; roleName: string; branchId: string; permissions: string[] };
 
 const PROFILE = "nibbl.staff.profile";
 
@@ -39,9 +39,12 @@ function readAccess(): Access | null {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE) || "null");
     if (!p) return null;
+    const rawBranch = typeof p.staff?.branchId === "string" ? p.staff.branchId : "";
+    const branchId = rawBranch === "000000000000000000000000" ? "" : rawBranch;
     return {
       role: p.staff?.role || "",
       roleName: p.roleName || "",
+      branchId,
       permissions: Array.isArray(p.permissions) ? p.permissions : [],
     };
   } catch {
@@ -50,15 +53,26 @@ function readAccess(): Access | null {
 }
 
 /** Stores fresh access from /api/me or a sign-in, and tells open pages. */
-export function saveAccess(a: { permissions?: string[]; roleName?: string; role?: string }) {
+export function saveAccess(a: {
+  permissions?: string[];
+  roleName?: string;
+  role?: string;
+  branchId?: string;
+}) {
   try {
     const p = JSON.parse(localStorage.getItem(PROFILE) || "null");
     if (!p) return;
+    const nextBranch =
+      a.branchId !== undefined
+        ? a.branchId === "000000000000000000000000"
+          ? ""
+          : a.branchId
+        : p.staff?.branchId;
     const next = {
       ...p,
       permissions: a.permissions ?? p.permissions,
       roleName: a.roleName ?? p.roleName,
-      staff: { ...p.staff, role: a.role ?? p.staff?.role },
+      staff: { ...p.staff, role: a.role ?? p.staff?.role, branchId: nextBranch },
     };
     if (JSON.stringify(next) === JSON.stringify(p)) return;
     localStorage.setItem(PROFILE, JSON.stringify(next));
@@ -90,12 +104,16 @@ export function useAccess() {
     };
   }, []);
   const perms = access?.permissions;
+  const isOwner = access?.role === "owner";
+  const branchId = access?.branchId || "";
   return {
     ready,
     role: access?.role || "",
     roleName: access?.roleName || "",
+    branchId,
+    canSeeAllBranches: isOwner || !branchId,
     permissions: perms || [],
-    isOwner: access?.role === "owner",
+    isOwner,
     can: (p: string) => hasPerm(perms, p),
     canAny: (...ps: string[]) => ps.some((p) => hasPerm(perms, p)),
   };

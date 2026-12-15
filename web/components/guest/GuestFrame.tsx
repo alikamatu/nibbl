@@ -8,7 +8,7 @@ import { Alert, Button, Checkbox, Field, Input, Sheet, useToast } from "@/compon
 import { IconBell, IconCheck, IconChevronRight, IconPlus } from "@/components/ui/icons";
 import { api, loadGuest, saveGuest } from "@/lib/api";
 import { buildGuestThemeVars, resolveBrandTheme, type BrandSurface } from "@/lib/brandTheme";
-import { money } from "@/lib/format";
+import { API, money } from "@/lib/format";
 import type { DayHours, Socials } from "@/lib/profile";
 import "./guest.css";
 
@@ -32,6 +32,10 @@ export type Item = {
   photoUrl: string;
   photos?: ItemPhoto[];
   soldOut: boolean;
+  trackStock?: boolean;
+  dailyStock?: number;
+  stockRemaining?: number;
+  lowStockAt?: number;
   modifiers: {
     id: string;
     name: string;
@@ -83,11 +87,29 @@ export type MenuData = {
     socials?: Socials;
     hours?: DayHours[];
   };
+  branch?: {
+    id: string;
+    name: string;
+    address?: string;
+    city?: string;
+    landmark?: string;
+    phone?: string;
+    whatsapp?: string;
+    email?: string;
+    managerName?: string;
+    mapsUrl?: string;
+    googleReviewUrl?: string;
+    timezone?: string;
+    hours?: DayHours[];
+    paused?: boolean;
+  };
   table: { id: string; label: string; token: string };
   categories: { id: string; name: string }[];
   items: Item[];
   cart: { lines: Line[] };
   orders?: TableOrder[];
+  servingLabel?: string;
+  nextSchedule?: { id: string; name: string; startsAt: string } | null;
   guest?: {
     id: string;
     name: string;
@@ -144,7 +166,31 @@ export function GuestFrame({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void reload();
     const t = setInterval(() => void reload(), 4000);
-    return () => clearInterval(t);
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnect: ReturnType<typeof setTimeout> | null = null;
+    const connect = () => {
+      if (closed || !token) return;
+      try {
+        ws = new WebSocket(
+          `${API.replace(/^http/, "ws")}/api/ws?token=${encodeURIComponent(token)}`
+        );
+        ws.onmessage = () => void reload();
+        ws.onclose = () => {
+          if (!closed) reconnect = setTimeout(connect, 5000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch {
+        /* fallback polling handles updates */
+      }
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearInterval(t);
+      if (reconnect) clearTimeout(reconnect);
+      ws?.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 

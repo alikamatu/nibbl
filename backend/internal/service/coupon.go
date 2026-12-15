@@ -15,6 +15,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 // CleanPublicCode normalizes and validates a shareable promo code such as FRIDAY15.
@@ -870,6 +871,10 @@ type CouponOverviewResponse struct {
 }
 
 func (s *Service) CouponOverview(ctx context.Context, actor Actor) (CouponOverviewResponse, error) {
+	return s.CouponOverviewFiltered(ctx, actor, time.Time{}, time.Time{}, primitive.NilObjectID)
+}
+
+func (s *Service) CouponOverviewFiltered(ctx context.Context, actor Actor, from, to time.Time, branchID primitive.ObjectID) (CouponOverviewResponse, error) {
 	if err := actor.Need(rbac.CouponsView); err != nil {
 		return CouponOverviewResponse{}, err
 	}
@@ -881,9 +886,81 @@ func (s *Service) CouponOverview(ctx context.Context, actor Actor) (CouponOvervi
 	if err != nil {
 		return CouponOverviewResponse{}, err
 	}
-	codes, err := listAll[model.CouponCode](ctx, s.c("coupon_codes"), bson.M{"restaurantId": actor.RestaurantID})
+	codeFilter := bson.M{"restaurantId": actor.RestaurantID}
+	if !from.IsZero() || !to.IsZero() {
+		rng := bson.M{}
+		if !from.IsZero() {
+			rng["$gte"] = from
+		}
+		if !to.IsZero() {
+			rng["$lt"] = to
+		}
+		codeFilter["createdAt"] = rng
+	}
+	codes, err := listAll[model.CouponCode](ctx, s.c("coupon_codes"), codeFilter)
 	if err != nil {
 		return CouponOverviewResponse{}, err
+	}
+	if effectiveBranch := actor.Branch(branchID); !effectiveBranch.IsZero() {
+		// Scope redeemed/used coupon codes to orders placed at this branch, while retaining active promo codes.
+		ordCur, oerr := s.c("orders").Find(ctx, bson.M{
+			"restaurantId": actor.RestaurantID,
+			"branchId":     effectiveBranch,
+			"couponCode":   bson.M{"$ne": ""},
+		}, options.Find().SetProjection(bson.M{"_id": 1, "couponCode": 1, "discount": 1, "total": 1}))
+		if oerr == nil {
+			defer ordCur.Close(ctx)
+			branchOrders := map[primitive.ObjectID]bool{}
+			type codeBranchAgg struct {
+				uses     int
+				discount int64
+				revenue  int64
+			}
+			byCode := map[string]*codeBranchAgg{}
+			for ordCur.Next(ctx) {
+				var row struct {
+					ID         primitive.ObjectID `bson:"_id"`
+					CouponCode string             `bson:"couponCode"`
+					Discount   int64              `bson:"discount"`
+					Total      int64              `bson:"total"`
+				}
+				if ordCur.Decode(&row) == nil {
+					branchOrders[row.ID] = true
+					k := strings.ToUpper(strings.TrimSpace(row.CouponCode))
+					if k != "" {
+						agg := byCode[k]
+						if agg == nil {
+							agg = &codeBranchAgg{}
+							byCode[k] = agg
+						}
+						agg.uses++
+						agg.discount += row.Discount
+						agg.revenue += row.Total
+					}
+				}
+			}
+			filtered := make([]model.CouponCode, 0, len(codes))
+			for _, c := range codes {
+				k := strings.ToUpper(strings.TrimSpace(c.Code))
+				if agg, ok := byCode[k]; ok {
+					c.UsedCount = agg.uses
+					c.TotalDiscount = agg.discount
+					c.TotalRevenue = agg.revenue
+					filtered = append(filtered, c)
+					continue
+				}
+				if !c.RedeemedOrderID.IsZero() && !branchOrders[c.RedeemedOrderID] {
+					continue
+				}
+				if c.Status == model.CouponIssued && !c.OneTime {
+					c.UsedCount = 0
+					c.TotalDiscount = 0
+					c.TotalRevenue = 0
+					filtered = append(filtered, c)
+				}
+			}
+			codes = filtered
+		}
 	}
 
 	// Enrich guest names for older coupon codes that didn't denormalize GuestName.

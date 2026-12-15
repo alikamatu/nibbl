@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/nibbl-menu/nibbl/internal/model"
@@ -10,6 +11,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type TopItem struct {
@@ -23,22 +25,50 @@ type HourStat struct {
 	Orders int `json:"orders"`
 }
 
+type RatingBucket struct {
+	Rating int `json:"rating"`
+	Count  int `json:"count"`
+}
+
+type TagStat struct {
+	Tag      string `json:"tag"`
+	Positive int    `json:"positive"`
+	Negative int    `json:"negative"`
+	Total    int    `json:"total"`
+}
+
 type Analytics struct {
-	From                 time.Time  `json:"from"`
-	To                   time.Time  `json:"to"`
-	OrderCount           int        `json:"orderCount"`
-	Revenue              int64      `json:"revenue"`
-	TipTotal             int64      `json:"tipTotal"`
-	TippedOrders         int        `json:"tippedOrders"`
-	AverageOrderValue    float64    `json:"averageOrderValue"`
-	ReturnRate           float64    `json:"returnRate"`
-	ReturningGuests      int        `json:"returningGuests"`
-	GuestsWithOrders     int        `json:"guestsWithOrders"`
-	CouponIssued         int        `json:"couponIssued"`
-	CouponRedeemed       int        `json:"couponRedeemed"`
-	CouponRedemptionRate float64    `json:"couponRedemptionRate"`
-	TopItems             []TopItem  `json:"topItems"`
-	PeakHours            []HourStat `json:"peakHours"`
+	From                 time.Time       `json:"from"`
+	To                   time.Time       `json:"to"`
+	BranchID             string          `json:"branchId,omitempty"`
+	CanSeeAllBranches    bool            `json:"canSeeAllBranches"`
+	OrderCount           int             `json:"orderCount"`
+	Revenue              int64           `json:"revenue"`
+	PrevOrderCount       int             `json:"prevOrderCount"`
+	PrevRevenue          int64           `json:"prevRevenue"`
+	SalesDeltaPct        float64         `json:"salesDeltaPct"`
+	OrdersDeltaPct       float64         `json:"ordersDeltaPct"`
+	TipTotal             int64           `json:"tipTotal"`
+	TippedOrders         int             `json:"tippedOrders"`
+	AverageOrderValue    float64         `json:"averageOrderValue"`
+	ReturnRate           float64         `json:"returnRate"`
+	ReturningGuests      int             `json:"returningGuests"`
+	GuestsWithOrders     int             `json:"guestsWithOrders"`
+	CouponIssued         int             `json:"couponIssued"`
+	CouponRedeemed       int             `json:"couponRedeemed"`
+	CouponRedemptionRate float64         `json:"couponRedemptionRate"`
+	FeedbackCount        int             `json:"feedbackCount"`
+	FeedbackAverage      float64         `json:"feedbackAverage"`
+	FeedbackPrivate      int             `json:"feedbackPrivate"`
+	RatingBreakdown      []RatingBucket  `json:"ratingBreakdown"`
+	FeedbackTags         []TagStat       `json:"feedbackTags"`
+	TopItems             []TopItem       `json:"topItems"`
+	PeakHours            []HourStat      `json:"peakHours"`
+	Series               []TrendPoint    `json:"series"`
+	Granularity          string          `json:"granularity"`
+	ByChannel            []BreakdownStat `json:"byChannel"`
+	ByPayment            []BreakdownStat `json:"byPayment"`
+	ByBranch             []BranchMetric  `json:"byBranch"`
 }
 
 // AnalyticsReport counts paid orders in [from, to).
@@ -63,13 +93,19 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 	if from.IsZero() {
 		from = to.Add(-30 * 24 * time.Hour)
 	}
+	if !to.After(from) {
+		to = from.Add(24 * time.Hour)
+	}
+	effectiveBranch := actor.Branch(branchID)
+	canSeeAll := actor.IsOwner() || actor.BranchID.IsZero()
+
 	filter := bson.M{
 		"restaurantId":  actor.RestaurantID,
 		"paymentStatus": model.PayPaid,
 		"createdAt":     bson.M{"$gte": from, "$lt": to},
 	}
-	if !branchID.IsZero() {
-		filter["branchId"] = branchID
+	if !effectiveBranch.IsZero() {
+		filter["branchId"] = effectiveBranch
 	}
 	cur, err := s.c("orders").Find(ctx, filter)
 	if err != nil {
@@ -87,11 +123,48 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 	if err := cur.Err(); err != nil {
 		return Analytics{}, err
 	}
+
+	// Previous period paid orders for delta comparison.
+	dur := to.Sub(from)
+	prevFilter := bson.M{
+		"restaurantId":  actor.RestaurantID,
+		"paymentStatus": model.PayPaid,
+		"createdAt":     bson.M{"$gte": from.Add(-dur), "$lt": from},
+	}
+	if !effectiveBranch.IsZero() {
+		prevFilter["branchId"] = effectiveBranch
+	}
+	prevOrders, _ := listAll[model.Order](ctx, s.c("orders"), prevFilter, options.Find().SetLimit(2500))
+
 	loc := locOf(rest.Timezone)
-	out := Analytics{From: from, To: to, TopItems: []TopItem{}, PeakHours: make([]HourStat, 24)}
+	out := Analytics{
+		From:              from,
+		To:                to,
+		CanSeeAllBranches: canSeeAll,
+		TopItems:          []TopItem{},
+		PeakHours:         make([]HourStat, 24),
+		ByBranch:          []BranchMetric{},
+	}
+	if !effectiveBranch.IsZero() {
+		out.BranchID = effectiveBranch.Hex()
+	}
+	for _, po := range prevOrders {
+		out.PrevOrderCount++
+		out.PrevRevenue += po.Total
+	}
 	for i := range out.PeakHours {
 		out.PeakHours[i].Hour = i
 	}
+
+	// Load visible branches for branch comparison when viewing all branches.
+	branchMap := map[primitive.ObjectID]*BranchMetric{}
+	if effectiveBranch.IsZero() && canSeeAll {
+		branches, _ := listAll[model.Branch](ctx, s.c("branches"), bson.M{"restaurantId": actor.RestaurantID}, options.Find().SetSort(bson.D{{Key: "isPrimary", Value: -1}, {Key: "name", Value: 1}}))
+		for _, b := range branches {
+			branchMap[b.ID] = &BranchMetric{BranchID: b.ID.Hex(), BranchName: b.Name}
+		}
+	}
+
 	visits := map[primitive.ObjectID]int{}
 	items := map[string]*TopItem{}
 	var revenue int64
@@ -106,6 +179,11 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 		if !o.GuestProfileID.IsZero() {
 			visits[o.GuestProfileID]++
 		}
+		if bm := branchMap[o.BranchID]; bm != nil {
+			bm.PaidOrders++
+			bm.GrossSales += o.Total
+			bm.Tips += o.Tip
+		}
 		for _, ln := range o.Lines {
 			it := items[ln.Name]
 			if it == nil {
@@ -119,6 +197,24 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 	out.Revenue = revenue
 	if out.OrderCount > 0 {
 		out.AverageOrderValue = float64(revenue) / float64(out.OrderCount)
+	}
+	out.SalesDeltaPct = computeDeltaPct(float64(out.Revenue), float64(out.PrevRevenue))
+	out.OrdersDeltaPct = computeDeltaPct(float64(out.OrderCount), float64(out.PrevOrderCount))
+	out.Series, out.Granularity = buildTrendSeries(orders, from, to, loc)
+	out.ByChannel, out.ByPayment = summarizeBreakdowns(orders)
+	if len(branchMap) > 0 {
+		for _, bm := range branchMap {
+			if bm.PaidOrders > 0 {
+				bm.AverageOrderValue = float64(bm.GrossSales) / float64(bm.PaidOrders)
+			}
+			out.ByBranch = append(out.ByBranch, *bm)
+		}
+		sort.Slice(out.ByBranch, func(i, j int) bool {
+			if out.ByBranch[i].GrossSales != out.ByBranch[j].GrossSales {
+				return out.ByBranch[i].GrossSales > out.ByBranch[j].GrossSales
+			}
+			return out.ByBranch[i].BranchName < out.ByBranch[j].BranchName
+		})
 	}
 	for _, n := range visits {
 		out.GuestsWithOrders++
@@ -149,6 +245,64 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 	}
 	if out.CouponIssued > 0 {
 		out.CouponRedemptionRate = float64(out.CouponRedeemed) / float64(out.CouponIssued)
+	}
+
+	fbFilter := bson.M{
+		"restaurantId": actor.RestaurantID,
+		"createdAt":    bson.M{"$gte": from, "$lt": to},
+	}
+	if b := actor.Branch(branchID); !b.IsZero() {
+		fbFilter["branchId"] = b
+	}
+	fbRows, err := listAll[model.Feedback](ctx, s.c("feedback"), fbFilter)
+	if err == nil {
+		buckets := map[int]int{5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
+		tagMap := map[string]*TagStat{}
+		ratingSum := 0
+		for _, fb := range fbRows {
+			out.FeedbackCount++
+			ratingSum += fb.Rating
+			if fb.Rating >= 1 && fb.Rating <= 5 {
+				buckets[fb.Rating]++
+			}
+			if fb.Private || fb.Rating <= 3 {
+				out.FeedbackPrivate++
+			}
+			for _, tag := range fb.Tags {
+				st := tagMap[tag]
+				if st == nil {
+					st = &TagStat{Tag: tag}
+					tagMap[tag] = st
+				}
+				st.Total++
+				if fb.Rating >= 4 {
+					st.Positive++
+				} else {
+					st.Negative++
+				}
+			}
+		}
+		if out.FeedbackCount > 0 {
+			out.FeedbackAverage = float64(ratingSum) / float64(out.FeedbackCount)
+		}
+		out.RatingBreakdown = make([]RatingBucket, 0, 5)
+		for r := 5; r >= 1; r-- {
+			out.RatingBreakdown = append(out.RatingBreakdown, RatingBucket{Rating: r, Count: buckets[r]})
+		}
+		out.FeedbackTags = make([]TagStat, 0, len(tagMap))
+		for _, st := range tagMap {
+			out.FeedbackTags = append(out.FeedbackTags, *st)
+		}
+		for i := 1; i < len(out.FeedbackTags); i++ {
+			j := i
+			for j > 0 && out.FeedbackTags[j].Total > out.FeedbackTags[j-1].Total {
+				out.FeedbackTags[j], out.FeedbackTags[j-1] = out.FeedbackTags[j-1], out.FeedbackTags[j]
+				j--
+			}
+		}
+	} else {
+		out.RatingBreakdown = []RatingBucket{}
+		out.FeedbackTags = []TagStat{}
 	}
 	return out, nil
 }
@@ -194,6 +348,10 @@ type Statement struct {
 }
 
 func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time) (Statement, []model.Receipt, error) {
+	return s.StatementForBranch(ctx, actor, from, to, primitive.NilObjectID)
+}
+
+func (s *Service) StatementForBranch(ctx context.Context, actor Actor, from, to time.Time, branchID primitive.ObjectID) (Statement, []model.Receipt, error) {
 	if err := actor.Need(rbac.ReceiptsStatements); err != nil {
 		return Statement{}, nil, err
 	}
@@ -204,10 +362,14 @@ func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time
 	if err := s.requirePlan(rest, model.PlanPro); err != nil {
 		return Statement{}, nil, err
 	}
-	cur, err := s.c("receipts").Find(ctx, bson.M{
+	filter := bson.M{
 		"restaurantId": actor.RestaurantID,
 		"createdAt":    bson.M{"$gte": from, "$lt": to},
-	})
+	}
+	if b := actor.Branch(branchID); !b.IsZero() {
+		filter["branchId"] = b
+	}
+	cur, err := s.c("receipts").Find(ctx, filter)
 	if err != nil {
 		return Statement{}, nil, err
 	}
@@ -241,11 +403,15 @@ func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time
 }
 
 func (s *Service) StatementPDF(ctx context.Context, actor Actor, from, to time.Time) ([]byte, error) {
+	return s.StatementPDFForBranch(ctx, actor, from, to, primitive.NilObjectID)
+}
+
+func (s *Service) StatementPDFForBranch(ctx context.Context, actor Actor, from, to time.Time, branchID primitive.ObjectID) ([]byte, error) {
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
 	if err != nil {
 		return nil, err
 	}
-	st, _, err := s.Statement(ctx, actor, from, to)
+	st, _, err := s.StatementForBranch(ctx, actor, from, to, branchID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,11 +419,15 @@ func (s *Service) StatementPDF(ctx context.Context, actor Actor, from, to time.T
 }
 
 func (s *Service) StatementCSV(ctx context.Context, actor Actor, from, to time.Time) (string, error) {
+	return s.StatementCSVForBranch(ctx, actor, from, to, primitive.NilObjectID)
+}
+
+func (s *Service) StatementCSVForBranch(ctx context.Context, actor Actor, from, to time.Time, branchID primitive.ObjectID) (string, error) {
 	rest, err := s.restaurant(ctx, actor.RestaurantID)
 	if err != nil {
 		return "", err
 	}
-	st, _, err := s.Statement(ctx, actor, from, to)
+	st, _, err := s.StatementForBranch(ctx, actor, from, to, branchID)
 	if err != nil {
 		return "", err
 	}

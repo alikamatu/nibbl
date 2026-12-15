@@ -1,21 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { PageHeader, downloadFile, errText, staffApi, useCurrency } from "@/components/dash/Shell";
+import { Badge, Button, EmptyState, Input, Select, SkeletonRows, useToast } from "@/components/ui";
 import {
-  Badge,
-  Button,
-  DateRangePicker,
-  EmptyState,
-  Input,
-  SkeletonRows,
-  formatCompactRange,
-  useToast,
-} from "@/components/ui";
-import { IconDownload, IconReceipt, IconSearch, IconSend } from "@/components/ui/icons";
+  IconDownload,
+  IconPrinter,
+  IconReceipt,
+  IconSearch,
+  IconSend,
+} from "@/components/ui/icons";
+import { api } from "@/lib/api";
 import { API, money, when } from "@/lib/format";
+import { loadKitchenPrefs } from "@/lib/kitchenPrefs";
 import { useAccess } from "@/lib/rbac";
+import { printGuestReceipt, type ThermalReceipt } from "@/lib/thermalPrint";
 
 type Rec = {
   id: string;
@@ -23,51 +24,35 @@ type Rec = {
   tableLabel: string;
   guestName: string;
   total: number;
+  discount?: number;
+  tip?: number;
   createdAt: string;
   paymentMethod: string;
 };
 
-function defaultReceiptRange() {
-  const to = new Date();
-  to.setHours(0, 0, 0, 0);
-  const from = new Date(to);
-  from.setDate(from.getDate() - 29);
-  return { from, to };
-}
+const METHOD_OPTIONS = [
+  { value: "all", label: "All payment methods" },
+  { value: "mobile_money", label: "Mobile Money" },
+  { value: "card", label: "Card" },
+  { value: "cash", label: "Cash" },
+  { value: "counter", label: "Counter" },
+];
 
 export default function ReceiptsPage() {
   const toast = useToast();
   const { can } = useAccess();
   const currency = useCurrency();
-  const [range, setRange] = useState(defaultReceiptRange);
+  const filter = usePeriodBranch({ defaultPreset: "month" });
   const [rows, setRows] = useState<Rec[] | null>(null);
   const [q, setQ] = useState("");
+  const [method, setMethod] = useState("all");
   const [busy, setBusy] = useState("");
-
-  const fromIso = new Date(
-    range.from.getFullYear(),
-    range.from.getMonth(),
-    range.from.getDate(),
-    0,
-    0,
-    0
-  ).toISOString();
-  const toIso = new Date(
-    range.to.getFullYear(),
-    range.to.getMonth(),
-    range.to.getDate(),
-    23,
-    59,
-    59,
-    999
-  ).toISOString();
 
   useEffect(() => {
     const t = setTimeout(
       () => {
-        const params = new URLSearchParams({ from: fromIso, to: toIso });
-        if (q.trim()) params.set("q", q.trim());
-        staffApi<Rec[]>(`/api/receipts?${params.toString()}`)
+        const qs = filter.buildQuery({ q: q.trim() || undefined, method });
+        staffApi<Rec[]>(`/api/receipts${qs}`)
           .then(setRows)
           .catch((e) => {
             setRows([]);
@@ -78,7 +63,20 @@ export default function ReceiptsPage() {
     );
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, fromIso, toIso]);
+  }, [q, method, filter.fromIso, filter.toIso, filter.branchId]);
+
+  const summary = useMemo(() => {
+    const list = rows ?? [];
+    let total = 0;
+    let discounts = 0;
+    let tips = 0;
+    for (const r of list) {
+      total += r.total || 0;
+      discounts += r.discount || 0;
+      tips += r.tip || 0;
+    }
+    return { count: list.length, total, discounts, tips };
+  }, [rows]);
 
   async function resend(r: Rec) {
     setBusy(r.id);
@@ -95,13 +93,25 @@ export default function ReceiptsPage() {
     }
   }
 
+  async function printThermal(r: Rec) {
+    setBusy(`print:${r.id}`);
+    try {
+      const full = await api<ThermalReceipt>(`/api/r/${encodeURIComponent(r.number)}`);
+      const prefs = loadKitchenPrefs();
+      await printGuestReceipt(full, { paperWidth: prefs.paperWidth });
+      toast.success(`Receipt ${r.number} sent to ${prefs.paperWidth} printer.`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function exportAs(format: "csv" | "pdf") {
     setBusy(format);
     try {
-      await downloadFile(
-        `${API}/api/statements?format=${format}&from=${fromIso}&to=${toIso}`,
-        `statement.${format}`
-      );
+      const qs = filter.buildQuery({ format });
+      await downloadFile(`${API}/api/statements${qs}`, `statement.${format}`);
     } catch (e) {
       toast.error(errText(e));
     } finally {
@@ -113,33 +123,70 @@ export default function ReceiptsPage() {
     <>
       <PageHeader
         title="Receipts"
-        description={`Every paid order gets a numbered receipt. Showing ${formatCompactRange(range.from, range.to)}.`}
+        description={`Every paid order gets a numbered receipt. ${filter.periodLabel} · ${filter.activeBranchName}.`}
         actions={
-          <>
-            <DateRangePicker value={range} onChange={setRange} maxDate={new Date()} />
-            {can("receipts.statements") ? (
-              <>
-                <Button
-                  variant="white"
-                  leading={<IconDownload size={18} />}
-                  loading={busy === "csv"}
-                  onClick={() => exportAs("csv")}
-                >
-                  CSV
-                </Button>
-                <Button
-                  variant="white"
-                  leading={<IconDownload size={18} />}
-                  loading={busy === "pdf"}
-                  onClick={() => exportAs("pdf")}
-                >
-                  PDF
-                </Button>
-              </>
-            ) : null}
-          </>
+          can("receipts.statements") ? (
+            <>
+              <Button
+                variant="white"
+                leading={<IconDownload size={18} />}
+                loading={busy === "csv"}
+                onClick={() => exportAs("csv")}
+              >
+                CSV
+              </Button>
+              <Button
+                variant="white"
+                leading={<IconDownload size={18} />}
+                loading={busy === "pdf"}
+                onClick={() => exportAs("pdf")}
+              >
+                PDF
+              </Button>
+            </>
+          ) : null
         }
       />
+
+      <PeriodBranchBar
+        state={filter}
+        className="mb-4"
+        extra={
+          <Select
+            size="sm"
+            aria-label="Filter by payment method"
+            sheetTitle="Payment method"
+            value={method}
+            onChange={setMethod}
+            options={METHOD_OPTIONS}
+            className="min-w-[165px]"
+          />
+        }
+      />
+
+      {rows !== null ? (
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="dash-stat">
+            <p className="label text-slate">Total collected</p>
+            <p className="dash-stat-value money">{money(summary.total, currency)}</p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Receipts</p>
+            <p className="dash-stat-value">{summary.count}</p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Discounts given</p>
+            <p className="dash-stat-value money">{money(summary.discounts, currency)}</p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Guest tips</p>
+            <p className="dash-stat-value money text-emerald-700">
+              {money(summary.tips, currency)}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       <div className="mb-5 sm:max-w-md">
         <Input
           type="search"
@@ -157,10 +204,10 @@ export default function ReceiptsPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<IconReceipt size={26} />}
-          title={q ? "No receipt matches" : "No receipts yet"}
+          title={q || method !== "all" ? "No receipt matches" : "No receipts in this period"}
         >
-          {q
-            ? "Try the receipt number, like NBL-000482."
+          {q || method !== "all"
+            ? "Try clearing the search or switching period / branch."
             : "Receipts appear here once orders are paid."}
         </EmptyState>
       ) : (
@@ -186,19 +233,32 @@ export default function ReceiptsPage() {
                   </Badge>
                 ) : null}
               </div>
-              {can("receipts.send") ? (
+              <div className="flex shrink-0 items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="soft"
                   icon
-                  aria-label={`Resend receipt ${r.number}`}
-                  title="Resend by SMS"
-                  loading={busy === r.id}
-                  onClick={() => resend(r)}
+                  aria-label={`Print 80mm receipt ${r.number}`}
+                  title="Print 80mm receipt"
+                  loading={busy === `print:${r.id}`}
+                  onClick={() => printThermal(r)}
                 >
-                  <IconSend size={17} />
+                  <IconPrinter size={17} />
                 </Button>
-              ) : null}
+                {can("receipts.send") ? (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    icon
+                    aria-label={`Resend receipt ${r.number}`}
+                    title="Resend by SMS"
+                    loading={busy === r.id}
+                    onClick={() => resend(r)}
+                  >
+                    <IconSend size={17} />
+                  </Button>
+                ) : null}
+              </div>
             </li>
           ))}
         </ul>

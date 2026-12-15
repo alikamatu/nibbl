@@ -145,15 +145,28 @@ func (s *Service) AddLine(ctx context.Context, token string, itemID primitive.Ob
 	if err != nil {
 		return model.Cart{}, err
 	}
+	if tc.Branch.Paused {
+		return model.Cart{}, E(409, tc.Branch.Name+" isn't taking table orders right now.")
+	}
+	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
 	item, err := s.loadItem(ctx, tc.Restaurant.ID, itemID)
 	if err != nil {
 		return model.Cart{}, err
 	}
-	line, err := s.priceLine(item, qty, picks, notes)
+	cart, err := s.cartFor(ctx, tc)
 	if err != nil {
 		return model.Cart{}, err
 	}
-	cart, err := s.cartFor(ctx, tc)
+	existingQty := 0
+	for _, ln := range cart.Lines {
+		if ln.ItemID == itemID {
+			existingQty += ln.Qty
+		}
+	}
+	if err := s.validateItemAvailableNow(ctx, tc.Restaurant, item, existingQty+qty); err != nil {
+		return model.Cart{}, err
+	}
+	line, err := s.priceLine(item, qty, picks, notes)
 	if err != nil {
 		return model.Cart{}, err
 	}
@@ -166,6 +179,7 @@ func (s *Service) UpdateLine(ctx context.Context, token, lineID string, qty int)
 	if err != nil {
 		return model.Cart{}, err
 	}
+	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
 	cart, err := s.cartFor(ctx, tc)
 	if err != nil {
 		return model.Cart{}, err
@@ -183,6 +197,15 @@ func (s *Service) UpdateLine(ctx context.Context, token, lineID string, qty int)
 		}
 		item, err := s.loadItem(ctx, tc.Restaurant.ID, ln.ItemID)
 		if err != nil {
+			return model.Cart{}, err
+		}
+		otherQty := 0
+		for _, other := range cart.Lines {
+			if other.ID != lineID && other.ItemID == ln.ItemID {
+				otherQty += other.Qty
+			}
+		}
+		if err := s.validateItemAvailableNow(ctx, tc.Restaurant, item, otherQty+qty); err != nil {
 			return model.Cart{}, err
 		}
 		picks := make([]ModPick, 0, len(ln.Modifiers))
@@ -231,10 +254,11 @@ func (s *Service) AddUsual(ctx context.Context, token string, guestID primitive.
 	if err != nil {
 		return model.Cart{}, nil, err
 	}
+	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
 	var skipped []string
 	for _, ln := range last.Lines {
 		item, err := s.loadItem(ctx, tc.Restaurant.ID, ln.ItemID)
-		if err != nil || item.SoldOut || !item.Active {
+		if err != nil || s.validateItemAvailableNow(ctx, tc.Restaurant, item, ln.Qty) != nil {
 			skipped = append(skipped, ln.Name)
 			continue
 		}

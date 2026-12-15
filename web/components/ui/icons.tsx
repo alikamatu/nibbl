@@ -207,3 +207,29 @@ export const IconLock = make(
   ],
   "IconLock"
 );
+
+export const IconPrinter = make(
+  [
+    "M6 9V4h12v5",
+    "M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2",
+    "M6 14h12v6H6z",
+  ],
+  "IconPrinter"
+);
+
+export const IconKitchen = make(
+  ["M3 5h18v12H3z", "M8 21h8", "M12 17v4", "M7 9h4", "M7 13h6", "M15 9h2"],
+  "IconKitchen"
+);
+
+export const IconVolume = make(
+  ["M11 5 6 9H3v6h3l5 4V5Z", "M15.5 8.5a5 5 0 0 1 0 7", "M18.5 5.5a9 9 0 0 1 0 13"],
+  "IconVolume"
+);
+
+export const IconVolumeOff = make(
+  ["M11 5 6 9H3v6h3l5 4V5Z", "m22 9-6 6", "m16 9 6 6"],
+  "IconVolumeOff"
+);
+
+export const IconUndo = make(["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"], "IconUndo");

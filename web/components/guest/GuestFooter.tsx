@@ -8,11 +8,22 @@ import { DAY_SHORT, cleanHost, formatDayRange, openStatusNow, whatsappLink } fro
 export function GuestFooter() {
   const { data } = useGuest();
   const r = data?.restaurant;
+  const b = data?.branch;
   if (!r) return null;
 
-  const hours = r.hours && r.hours.length === 7 ? r.hours : [];
-  const status = openStatusNow(hours, r.timezone);
-  const wa = whatsappLink(r.whatsapp);
+  const branchHours = b?.hours && b.hours.length === 7 ? b.hours : [];
+  const hours = branchHours.length ? branchHours : r.hours && r.hours.length === 7 ? r.hours : [];
+  const tz = b?.timezone || r.timezone;
+  const status = openStatusNow(hours, tz);
+  const effectivePhone = b?.phone || r.phone;
+  const effectiveWhatsApp = b?.whatsapp || r.whatsapp;
+  const effectiveEmail = b?.email || r.contactEmail;
+  const effectiveMaps = b?.mapsUrl || r.mapsUrl;
+  const effectiveReview = b?.googleReviewUrl || r.googleReviewUrl;
+  const effectiveAddress = [b?.address || r.address, b?.city, b?.landmark]
+    .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+    .join(" · ");
+  const wa = whatsappLink(effectiveWhatsApp);
 
   const links: Array<{ label: string; href: string }> = [];
   if (wa) links.push({ label: "WhatsApp", href: wa });
@@ -21,10 +32,10 @@ export function GuestFooter() {
   if (r.socials?.tiktok) links.push({ label: "TikTok", href: r.socials.tiktok });
   if (r.socials?.x) links.push({ label: "X", href: r.socials.x });
   if (r.website) links.push({ label: cleanHost(r.website) || "Website", href: r.website });
-  if (r.mapsUrl) links.push({ label: "Google Maps", href: r.mapsUrl });
-  if (r.googleReviewUrl) links.push({ label: "Leave a review", href: r.googleReviewUrl });
+  if (effectiveMaps) links.push({ label: "Google Maps", href: effectiveMaps });
+  if (effectiveReview) links.push({ label: "Leave a review", href: effectiveReview });
 
-  const hasContact = Boolean(r.address || r.phone || r.contactEmail);
+  const hasContact = Boolean(effectiveAddress || effectivePhone || effectiveEmail);
   if (!hours.length && !links.length && !hasContact) return null;
 
   return (
@@ -101,17 +112,18 @@ export function GuestFooter() {
         <section aria-label="Contact details" className="grid gap-1 text-[14px] text-slate">
           <p className="font-semibold" style={{ color: "var(--guest-ink, #0b1f33)" }}>
             {r.name}
+            {b?.name && b.name.toLowerCase() !== r.name.toLowerCase() ? ` · ${b.name}` : ""}
           </p>
-          {r.address ? <p>{r.address}</p> : null}
+          {effectiveAddress ? <p>{effectiveAddress}</p> : null}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {r.phone ? (
-              <a href={`tel:${r.phone.replace(/\s+/g, "")}`} className="hover:text-scan">
-                {r.phone}
+            {effectivePhone ? (
+              <a href={`tel:${effectivePhone.replace(/\s+/g, "")}`} className="hover:text-scan">
+                {effectivePhone}
               </a>
             ) : null}
-            {r.contactEmail ? (
-              <a href={`mailto:${r.contactEmail}`} className="hover:text-scan">
-                {r.contactEmail}
+            {effectiveEmail ? (
+              <a href={`mailto:${effectiveEmail}`} className="hover:text-scan">
+                {effectiveEmail}
               </a>
             ) : null}
           </div>

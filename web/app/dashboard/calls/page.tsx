@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { PageHeader, errText, staffApi } from "@/components/dash/Shell";
 import { Badge, Button, EmptyState, SkeletonRows, useToast } from "@/components/ui";
 import { IconBell } from "@/components/ui/icons";
@@ -16,6 +17,14 @@ type Call = {
   responseSeconds: number;
 };
 
+type CallQueueResp = {
+  calls: Call[];
+  averageResponseSeconds: number;
+  totalCalls?: number;
+  openCalls?: number;
+  byReason?: Record<string, number>;
+};
+
 const reasonName: Record<string, string> = { water: "Water", bill: "The bill", help: "Help" };
 const statusTone = (s: string) => (s === "open" ? "red" : s === "done" ? "neutral" : "amber");
 const statusName = (s: string) => (s === "open" ? "Waiting" : s === "done" ? "Done" : "On the way");
@@ -23,17 +32,27 @@ const statusName = (s: string) => (s === "open" ? "Waiting" : s === "done" ? "Do
 export default function CallsPage() {
   const toast = useToast();
   const { can } = useAccess();
-  const [data, setData] = useState<{ calls: Call[]; averageResponseSeconds: number } | null>(null);
+  const filter = usePeriodBranch({ defaultPreset: "today" });
+  const [data, setData] = useState<CallQueueResp | null>(null);
   const [busy, setBusy] = useState("");
-  async function load() {
+
+  const queryRef = useRef("");
+  queryRef.current = filter.buildQuery();
+
+  const load = useCallback(async () => {
     try {
-      setData(await staffApi("/api/calls"));
+      setData(await staffApi<CallQueueResp>(`/api/calls${queryRef.current}`));
     } catch (e) {
       toast.error(errText(e));
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     void load();
+  }, [load, filter.fromIso, filter.toIso, filter.branchId]);
+
+  useEffect(() => {
     const onLive = (e: Event) => {
       const detail = (e as CustomEvent<{ type?: string }>).detail;
       if (detail?.type === "calls.changed") void load();
@@ -44,8 +63,8 @@ export default function CallsPage() {
       window.removeEventListener("nibbl:live", onLive);
       clearInterval(t);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
+
   async function act(c: Call, done: boolean) {
     setBusy(c.id + done);
     try {
@@ -61,30 +80,55 @@ export default function CallsPage() {
       setBusy("");
     }
   }
+
   const avg = data?.averageResponseSeconds;
   const waiting = data?.calls.filter((c) => c.status === "open").length ?? 0;
+  const totalCalls = data?.totalCalls ?? data?.calls.length ?? 0;
+  const byReason = data?.byReason ?? {};
 
   return (
     <>
       <PageHeader
         title="Waiter calls"
-        description="Water, the bill or a hand. Tap On my way so the table knows someone's coming."
+        description={`Water, the bill or a hand. ${filter.periodLabel} · ${filter.activeBranchName}.`}
       />
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
+
+      <PeriodBranchBar state={filter} className="mb-5" />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="dash-stat">
-          <p className="label text-slate">Waiting</p>
-          <p className="dash-stat-value">{data ? waiting : "–"}</p>
+          <p className="label text-slate">Waiting now</p>
+          <p className={`dash-stat-value ${waiting > 0 ? "text-alert" : ""}`}>
+            {data ? waiting : "–"}
+          </p>
+          <p className="text-[13px] text-slate">
+            {data?.openCalls ? `${data.openCalls} active total` : "All caught up"}
+          </p>
+        </div>
+        <div className="dash-stat">
+          <p className="label text-slate">Total calls</p>
+          <p className="dash-stat-value">{data ? totalCalls : "–"}</p>
+          <p className="text-[13px] text-slate">{filter.periodLabel}</p>
         </div>
         <div className="dash-stat">
           <p className="label text-slate">Avg. response</p>
           <p className="dash-stat-value">{avg ? `${avg}s` : "–"}</p>
-          <p className="text-[13px] text-slate">Last 7 days</p>
+          <p className="text-[13px] text-slate">{filter.activeBranchName}</p>
+        </div>
+        <div className="dash-stat">
+          <p className="label text-slate">By request</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <Badge tone="blue">Water {byReason.water || 0}</Badge>
+            <Badge tone="amber">Bill {byReason.bill || 0}</Badge>
+            <Badge tone="neutral">Help {byReason.help || 0}</Badge>
+          </div>
         </div>
       </div>
+
       {!data ? (
         <SkeletonRows rows={3} height={88} />
       ) : data.calls.length === 0 ? (
-        <EmptyState icon={<IconBell size={26} />} title="No calls right now">
+        <EmptyState icon={<IconBell size={26} />} title="No calls in this period">
           When a guest taps Call waiter, it shows up here straight away.
         </EmptyState>
       ) : (

@@ -12,15 +12,21 @@ import {
   type LightboxPhoto,
   type Order,
 } from "@/components/dash/OrderCard";
+import { PeriodBranchBar, usePeriodBranch } from "@/components/dash/PeriodBranchBar";
 import { SetupCard } from "@/components/dash/SetupCard";
-import { PageHeader, errText, staffApi, useCurrency } from "@/components/dash/Shell";
+import { PageHeader, errText, staffApi, useCurrency, useStaff } from "@/components/dash/Shell";
+import { MoMoPromptSheet, type MoMoTargetOrder } from "@/components/floor/MoMoPromptSheet";
+import { PosOrderSheet } from "@/components/floor/PosOrderSheet";
+import type { FloorSnapshot, FloorTable } from "@/components/floor/types";
 import {
   Alert,
   Badge,
   Button,
   EmptyState,
   Input,
+  LinkButton,
   Segmented,
+  Select,
   Skeleton,
   useConfirm,
   useMedia,
@@ -30,24 +36,51 @@ import {
   IconCollapse,
   IconExpand,
   IconImage,
+  IconKitchen,
   IconOrders,
+  IconPlus,
   IconSearch,
   IconX,
 } from "@/components/ui/icons";
-import { API } from "@/lib/format";
+import { API, money } from "@/lib/format";
+import { loadKitchenPrefs } from "@/lib/kitchenPrefs";
 import { useAccess } from "@/lib/rbac";
+import { printGuestReceipt, printKitchenTicket, type ThermalReceipt } from "@/lib/thermalPrint";
 import "@/components/dash/orders.css";
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
+type OrderStats = {
+  totalOrders: number;
+  paidOrders: number;
+  unpaidOrders: number;
+  unpaidBalance: number;
+  grossSales: number;
+  tips: number;
+  averageOrderValue: number;
+  activeInKitchen: number;
+};
+
+const CHANNEL_OPTIONS = [
+  { value: "all", label: "All channels" },
+  { value: "qr", label: "QR Table" },
+  { value: "dine_in", label: "POS Dine-in" },
+  { value: "walk_in", label: "Walk-in" },
+  { value: "phone", label: "Phone order" },
+];
+
 export default function OrdersPage() {
   const currency = useCurrency();
+  const profile = useStaff();
   const toast = useToast();
   const confirm = useConfirm();
   const { can } = useAccess();
   const isMobile = useMedia("(max-width: 767px)");
+  const filter = usePeriodBranch({ defaultPreset: "today" });
 
   const [orders, setOrders] = useState<Order[] | null>(null);
+  const [stats, setStats] = useState<OrderStats | null>(null);
+  const [channel, setChannel] = useState("all");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [view, setView] = useState<"board" | "list">("board");
@@ -63,6 +96,11 @@ export default function OrdersPage() {
   // Quick filter inside the currently expanded section panel.
   const [query, setQuery] = useState("");
   const [unpaidOnly, setUnpaidOnly] = useState(false);
+
+  // Waiter POS quick-order sheet & Direct MoMo prompt sheet right from Orders.
+  const [posOpen, setPosOpen] = useState(false);
+  const [floorTables, setFloorTables] = useState<FloorTable[]>([]);
+  const [momoOrder, setMomoOrder] = useState<MoMoTargetOrder | null>(null);
 
   // Live clock for wait timers (refreshes every 30s).
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -81,9 +119,38 @@ export default function OrdersPage() {
   });
   const rectsBeforeRef = useRef<Map<Col, DOMRect> | null>(null);
 
+  const ordersUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    if (filter.branchId) params.set("branchId", filter.branchId);
+    if (channel !== "all") params.set("channel", channel);
+    if (filter.preset !== "today") {
+      if (filter.fromIso) params.set("from", filter.fromIso);
+      if (filter.toIso) params.set("to", filter.toIso);
+    }
+    const qs = params.toString();
+    return qs ? `/api/orders?${qs}` : "/api/orders";
+  }, [filter.branchId, filter.preset, filter.fromIso, filter.toIso, channel]);
+
+  const statsUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    if (filter.fromIso) params.set("from", filter.fromIso);
+    if (filter.toIso) params.set("to", filter.toIso);
+    if (filter.branchId) params.set("branchId", filter.branchId);
+    const qs = params.toString();
+    return qs ? `/api/orders/stats?${qs}` : "/api/orders/stats";
+  }, [filter.fromIso, filter.toIso, filter.branchId]);
+
+  const urlsRef = useRef({ ordersUrl, statsUrl });
+  urlsRef.current = { ordersUrl, statsUrl };
+
   async function load() {
     try {
-      setOrders(await staffApi<Order[]>("/api/orders"));
+      const [list, st] = await Promise.all([
+        staffApi<Order[]>(urlsRef.current.ordersUrl),
+        staffApi<OrderStats>(urlsRef.current.statsUrl).catch(() => null),
+      ]);
+      setOrders(list);
+      if (st) setStats(st);
       setErr("");
     } catch (e) {
       setErr(errText(e));
@@ -92,6 +159,10 @@ export default function OrdersPage() {
 
   useEffect(() => {
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordersUrl, statsUrl]);
+
+  useEffect(() => {
     const ws = new WebSocket(
       `${API.replace("http", "ws")}/api/ws?token=${localStorage.getItem("nibbl.staff.token") || ""}`
     );
@@ -103,6 +174,7 @@ export default function OrdersPage() {
       clearInterval(poll);
       clearInterval(clock);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // On phones, start in single-panel focus mode (first non-empty open section, or "new").
@@ -239,14 +311,63 @@ export default function OrdersPage() {
     }
   }
 
+  async function printTicket(o: Order, reprint: boolean) {
+    setBusy(o.id + "print");
+    try {
+      const prefs = loadKitchenPrefs();
+      await printKitchenTicket(o, {
+        restaurantName: profile?.restaurant.name,
+        paperWidth: prefs.paperWidth,
+        reprint,
+        copies: prefs.copies,
+      });
+      await staffApi(`/api/orders/${o.id}/printed`, { method: "POST", body: "{}" }).catch(() => {});
+      await load();
+      toast.success(`Printed ${o.tableLabel} (${prefs.paperWidth}).`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function printReceipt(o: Order) {
+    setBusy(o.id + "receipt");
+    try {
+      const prefs = loadKitchenPrefs();
+      const rec = await staffApi<ThermalReceipt>(`/api/orders/${o.id}/receipt`);
+      await printGuestReceipt(rec, { paperWidth: prefs.paperWidth });
+      toast.success(`Receipt ${rec.number} sent to ${prefs.paperWidth} printer.`);
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   const move = (o: Order, status: Col) =>
     run(
       o.id + status,
-      () =>
-        staffApi(`/api/orders/${o.id}/status`, {
+      async () => {
+        const updated = await staffApi<Order>(`/api/orders/${o.id}/status`, {
           method: "PATCH",
           body: JSON.stringify({ status }),
-        }),
+        });
+        if (status === "preparing") {
+          const prefs = loadKitchenPrefs();
+          if (prefs.autoPrintOnAccept) {
+            await printKitchenTicket(updated, {
+              restaurantName: profile?.restaurant.name,
+              paperWidth: prefs.paperWidth,
+              reprint: false,
+              copies: prefs.copies,
+            });
+            await staffApi(`/api/orders/${o.id}/printed`, { method: "POST", body: "{}" }).catch(
+              () => {}
+            );
+          }
+        }
+      },
       `${o.tableLabel} is ${COL_NAME[status].toLowerCase()}.`
     );
 
@@ -317,6 +438,19 @@ export default function OrdersPage() {
     paid,
     cancel: cancelOrder,
     onZoomPhoto: setLightbox,
+    onPrintTicket: (o: Order) => printTicket(o, (o.kitchenPrintCount ?? 0) > 0),
+    onPrintReceipt: printReceipt,
+    onMoMoPrompt: (o: Order) =>
+      setMomoOrder({
+        id: o.id,
+        number: o.number,
+        tableLabel: o.tableLabel,
+        total: o.total,
+        guestName: o.guestName,
+        guestPhone: o.guestPhone,
+        status: o.status,
+        lines: o.lines,
+      }),
   };
 
   return (
@@ -337,19 +471,101 @@ export default function OrdersPage() {
             : "Connecting to the kitchen board…"
         }
         actions={
-          <Segmented
-            label="Layout"
+          <div className="flex flex-wrap items-center gap-2">
+            {can("orders.serve") || can("orders.prepare") || can("orders.payment") ? (
+              <Button
+                size="sm"
+                leading={<IconPlus size={16} />}
+                onClick={() => {
+                  const q = filter.branchId
+                    ? `?branchId=${encodeURIComponent(filter.branchId)}`
+                    : "";
+                  staffApi<FloorSnapshot>(`/api/floor${q}`)
+                    .then((s) => setFloorTables(s.tables || []))
+                    .catch(() => {});
+                  setPosOpen(true);
+                }}
+              >
+                New order
+              </Button>
+            ) : null}
+            <LinkButton
+              href="/kitchen"
+              variant="dark"
+              size="sm"
+              leading={<IconKitchen size={16} />}
+            >
+              Kitchen display
+            </LinkButton>
+            <Segmented
+              label="Layout"
+              size="sm"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "board", label: "Board" },
+                { value: "list", label: "List" },
+              ]}
+              className="w-full sm:w-[180px]"
+            />
+          </div>
+        }
+      />
+
+      <PeriodBranchBar
+        state={filter}
+        className="mb-4"
+        extra={
+          <Select
             size="sm"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: "board", label: "Board" },
-              { value: "list", label: "List" },
-            ]}
-            className="w-full sm:w-[200px]"
+            aria-label="Filter by channel"
+            sheetTitle="Order channel"
+            value={channel}
+            onChange={setChannel}
+            options={CHANNEL_OPTIONS}
+            className="min-w-[140px]"
           />
         }
       />
+
+      {stats ? (
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="dash-stat">
+            <p className="label text-slate">Paid sales · {filter.periodLabel}</p>
+            <p className="dash-stat-value money">{money(stats.grossSales, currency)}</p>
+            <p className="text-[13px] text-slate">
+              {stats.paidOrders} paid {stats.paidOrders === 1 ? "order" : "orders"}
+            </p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Average check</p>
+            <p className="dash-stat-value money">
+              {money(Math.round(stats.averageOrderValue), currency)}
+            </p>
+            <p className="text-[13px] text-slate">
+              {stats.tips > 0
+                ? `+ ${money(stats.tips, currency)} tips`
+                : `${stats.totalOrders} total orders`}
+            </p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Open unpaid</p>
+            <p
+              className={`dash-stat-value money ${stats.unpaidBalance > 0 ? "text-amber-700" : ""}`}
+            >
+              {money(stats.unpaidBalance, currency)}
+            </p>
+            <p className="text-[13px] text-slate">
+              {stats.unpaidOrders} {stats.unpaidOrders === 1 ? "order" : "orders"} awaiting payment
+            </p>
+          </div>
+          <div className="dash-stat">
+            <p className="label text-slate">Active in kitchen</p>
+            <p className="dash-stat-value text-scan">{stats.activeInKitchen}</p>
+            <p className="text-[13px] text-slate">{filter.activeBranchName}</p>
+          </div>
+        </div>
+      ) : null}
 
       {err ? (
         <Alert tone="error" className="mb-5">
@@ -629,6 +845,21 @@ export default function OrdersPage() {
       )}
 
       <DishPhotoLightbox photo={lightbox} onClose={() => setLightbox(null)} />
+      <PosOrderSheet
+        open={posOpen}
+        tables={floorTables}
+        currency={currency}
+        restaurantName={profile?.restaurant.name}
+        onClose={() => setPosOpen(false)}
+        onCreated={load}
+      />
+      <MoMoPromptSheet
+        order={momoOrder}
+        currency={currency}
+        restaurantName={profile?.restaurant.name}
+        onClose={() => setMomoOrder(null)}
+        onSettled={load}
+      />
     </>
   );
 }
