@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -142,23 +140,30 @@ func (s *Service) RequestOTP(ctx context.Context, token, phone, email string) (O
 	if err != nil {
 		return OTPResult{}, err
 	}
-	phone = NormPhone(phone)
-	email = NormEmail(email)
-	dest := phone
-	channel := "sms"
-	if dest == "" {
-		dest = email
-		channel = "email"
+	target, err := s.otpTargetFor(phone, email)
+	if err != nil {
+		return OTPResult{}, err
 	}
-	if dest == "" {
-		return OTPResult{}, E(400, "Add your phone number or email to claim your coupon.")
+	dest, channel := target.dest, target.channel
+	if err := s.checkOTPLimits(ctx, tc.Restaurant.ID, tc.Table.ID, target); err != nil {
+		return OTPResult{}, err
 	}
-	n := make([]byte, 3)
-	_, _ = rand.Read(n)
-	v := int(n[0])<<16 | int(n[1])<<8 | int(n[2])
-	code := fmt.Sprintf("%06d", v%1000000)
+	// Texts are paid for from the restaurant's message allowance. When it's
+	// used up, no text is sent at all, rather than sending at Nibbl's cost.
+	if channel == "sms" {
+		if _, err := s.consumeMessageAllowance(ctx, &tc.Restaurant, 1, true); err != nil {
+			if op, ok := err.(*OpError); ok && op.Code == 402 {
+				return OTPResult{}, E(409, "We can't text codes here right now. Use your email instead.")
+			}
+			return OTPResult{}, err
+		}
+	}
+	code, err := newOTPCode()
+	if err != nil {
+		return OTPResult{}, err
+	}
 	doc := model.OTP{
-		ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, Destination: dest,
+		ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, TableID: tc.Table.ID, Destination: dest,
 		CodeHash: hashCode(s.Cfg.JWTSecret, code), ExpiresAt: s.now().Add(10 * time.Minute), CreatedAt: s.now(),
 	}
 	if _, err := s.c("otp_codes").InsertOne(ctx, doc); err != nil {
@@ -168,7 +173,6 @@ func (s *Service) RequestOTP(ctx context.Context, token, phone, email string) (O
 		_, _ = s.consumeMessageAllowance(ctx, &tc.Restaurant, 1, false)
 		_ = s.sendGuestEmail(ctx, tc.Restaurant, primitive.NilObjectID, primitive.NilObjectID, dest, s.brand().GuestOTP(tc.Restaurant.Name, code))
 	} else {
-		_, _ = s.consumeMessageAllowance(ctx, &tc.Restaurant, 1, false)
 		body := "Your " + tc.Restaurant.Name + " code is " + code + ". It expires in 10 minutes."
 		tpl := &messaging.Template{
 			Name:       s.Cfg.WhatsAppTplOTP,
@@ -379,13 +383,14 @@ func (s *Service) VerifyOTP(ctx context.Context, token string, in VerifyInput) (
 	}
 	phone := NormPhone(in.Phone)
 	email := NormEmail(in.Email)
-	dest := phone
-	if dest == "" {
-		dest = email
-	}
-	if dest == "" || in.Code == "" {
+	if strings.TrimSpace(in.Code) == "" {
 		return RecogniseResult{}, E(400, "Add the code we sent you.")
 	}
+	target, err := s.otpTargetFor(phone, email)
+	if err != nil {
+		return RecogniseResult{}, err
+	}
+	dest := target.dest
 	var otp model.OTP
 	err = s.c("otp_codes").FindOne(ctx, bson.M{"restaurantId": tc.Restaurant.ID, "destination": dest},
 		options.FindOne().SetSort(bson.D{{Key: "createdAt", Value: -1}})).Decode(&otp)
@@ -490,7 +495,7 @@ func (s *Service) GetOrderFeedback(ctx context.Context, restID, orderID primitiv
 }
 
 func (s *Service) GetReceiptFeedback(ctx context.Context, receiptNumber string) (model.Receipt, *model.Feedback, string, error) {
-	rec, err := s.ReceiptByNumber(ctx, receiptNumber)
+	rec, err := s.ReceiptByRef(ctx, receiptNumber)
 	if err != nil {
 		return model.Receipt{}, nil, "", err
 	}
@@ -503,7 +508,7 @@ func (s *Service) GetReceiptFeedback(ctx context.Context, receiptNumber string) 
 }
 
 func (s *Service) LeaveFeedbackByReceipt(ctx context.Context, receiptNumber string, in FeedbackInput) (FeedbackResult, error) {
-	rec, err := s.ReceiptByNumber(ctx, receiptNumber)
+	rec, err := s.ReceiptByRef(ctx, receiptNumber)
 	if err != nil {
 		return FeedbackResult{}, err
 	}
@@ -645,6 +650,17 @@ func (s *Service) CallWaiter(ctx context.Context, token, reason string) (model.W
 	tc, err := s.TableByToken(ctx, token)
 	if err != nil {
 		return model.WaiterCall{}, "", err
+	}
+	// Tapping again while a call is still open doesn't ring the floor twice.
+	var open model.WaiterCall
+	// Calls nobody closed stop counting after 15 minutes, so a forgotten one
+	// never blocks the table.
+	if err := s.c("waiter_calls").FindOne(ctx, bson.M{
+		"restaurantId": tc.Restaurant.ID, "status": bson.M{"$ne": model.CallDone},
+		"createdAt": bson.M{"$gt": s.now().Add(-15 * time.Minute)},
+		"tableId":   tc.Table.ID, "reason": reason,
+	}).Decode(&open); err == nil {
+		return open, "We've already let the team know. Someone will be with you shortly.", nil
 	}
 	call := model.WaiterCall{
 		ID: primitive.NewObjectID(), RestaurantID: tc.Restaurant.ID, BranchID: tc.Branch.ID,
@@ -796,12 +812,10 @@ func (s *Service) moveCall(ctx context.Context, actor Actor, id primitive.Object
 	return call, err
 }
 
-func (s *Service) ReceiptsByPhone(ctx context.Context, phone string) ([]model.Receipt, error) {
-	phone = NormPhone(phone)
-	if phone == "" {
-		return nil, E(400, "Add your phone number to see past receipts.")
-	}
-	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"phone": phone})
+// receiptsForPhones lists receipts for guests with any of these numbers, at
+// every restaurant. Only call it once the number has been proven (see receipt_lookup.go).
+func (s *Service) receiptsForPhones(ctx context.Context, phones []string) ([]model.Receipt, error) {
+	cur, err := s.c("guest_profiles").Find(ctx, bson.M{"phone": bson.M{"$in": phones}})
 	if err != nil {
 		return nil, err
 	}
@@ -833,12 +847,9 @@ func (s *Service) ReceiptsByPhone(ctx context.Context, phone string) ([]model.Re
 	return out, rc.Err()
 }
 
-func (s *Service) ReceiptByNumber(ctx context.Context, number string) (model.Receipt, error) {
-	var rec model.Receipt
-	err := s.c("receipts").FindOne(ctx, bson.M{"number": number}).Decode(&rec)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return rec, E(404, "We couldn't find that receipt.")
-	}
+// ReceiptByRef opens a receipt from its public link (see receipt_refs.go).
+func (s *Service) ReceiptByRef(ctx context.Context, ref string) (model.Receipt, error) {
+	rec, err := s.findReceiptByRef(ctx, ref)
 	if err != nil {
 		return rec, err
 	}

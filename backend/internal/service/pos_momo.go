@@ -548,7 +548,7 @@ func (s *Service) sendReceiptByPhone(ctx context.Context, rest model.Restaurant,
 	if channel != "whatsapp" && channel != "sms" {
 		channel = s.preferredPhoneChannel()
 	}
-	link := s.Cfg.AppBaseURL + "/r/" + rec.Number
+	link := s.ReceiptLink(rec)
 	body := "Thanks for dining at " + rec.RestaurantName + ". Your receipt " + rec.Number + " is here: " + link
 	var gpID primitive.ObjectID
 	if profile != nil {

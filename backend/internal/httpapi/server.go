@@ -91,21 +91,28 @@ func (s *Server) Handler() http.Handler {
 	r.Get("/api/payments/status", s.payStatus)
 	r.Get("/api/payments/verify", s.payVerify)
 	r.Post("/api/payments/verify", s.payVerify)
-	r.Get("/api/guest/receipts", s.receiptsByPhone)
+	guestWrites := newSharedRateLimiter(s.Cache, "guest-writes", 120, time.Minute)
+	// Past receipts need a code texted to the phone: see service/receipt_lookup.go.
+	r.With(newSharedRateLimiter(s.Cache, "guest-otp", 10, 10*time.Minute).middleware).Post("/api/guest/receipts/code", s.receiptCode)
+	r.With(newSharedRateLimiter(s.Cache, "guest-receipts-verify", 20, 10*time.Minute).middleware).Post("/api/guest/receipts/verify", s.receiptVerify)
+	r.With(newSharedRateLimiter(s.Cache, "guest-receipts", 60, 10*time.Minute).middleware).Get("/api/guest/receipts", s.receiptsByPhone)
 	r.Get("/api/r/{number}", s.publicReceipt)
 	r.Get("/api/r/{number}/pdf", s.publicReceiptPDF)
 	r.Get("/api/r/{number}/feedback", s.getReceiptFeedback)
-	r.Post("/api/r/{number}/feedback", s.postReceiptFeedback)
+	r.With(guestWrites.middleware).Post("/api/r/{number}/feedback", s.postReceiptFeedback)
 	r.Get("/api/verify/{number}", s.verify)
 	r.Get("/api/c/{code}", s.publicCoupon)
 	r.Post("/api/unsubscribe/{token}", s.unsub)
 	r.Get("/api/unsubscribe/{token}", s.unsub)
 
 	r.Route("/api/t/{token}", func(r chi.Router) {
+		// Guests share restaurant Wi-Fi, so per-IP limits are generous; the
+		// tighter limits on codes live in the service, per number and per table.
+		r.Use(writesOnly(guestWrites))
 		r.Get("/", s.menu)
 		r.Post("/recognise", s.recognise)
 		r.Post("/register", s.registerGuest)
-		r.Post("/otp", s.otp)
+		r.With(newSharedRateLimiter(s.Cache, "guest-otp", 10, 10*time.Minute).middleware).Post("/otp", s.otp)
 		r.Post("/otp/verify", s.verifyOTP)
 		r.Post("/cart/lines", s.addLine)
 		r.Patch("/cart/lines/{lineID}", s.updateLine)
@@ -1988,18 +1995,44 @@ func (s *Server) addTables(w http.ResponseWriter, r *http.Request) {
 	s.ok(w, out, err)
 }
 
+// receiptsByPhone lists receipts for the number proven by a lookup pass.
 func (s *Server) receiptsByPhone(w http.ResponseWriter, r *http.Request) {
-	out, err := s.Svc.ReceiptsByPhone(r.Context(), r.URL.Query().Get("phone"))
+	out, err := s.Svc.ReceiptsForLookup(r.Context(), bearer(r))
+	s.ok(w, out, err)
+}
+
+func (s *Server) receiptCode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Phone string `json:"phone"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Enter the phone number you gave the restaurant."})
+		return
+	}
+	out, err := s.Svc.RequestReceiptCode(r.Context(), in.Phone)
+	s.ok(w, out, err)
+}
+
+func (s *Server) receiptVerify(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Phone string `json:"phone"`
+		Code  string `json:"code"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Enter the code we texted you."})
+		return
+	}
+	out, err := s.Svc.VerifyReceiptCode(r.Context(), in.Phone, in.Code)
 	s.ok(w, out, err)
 }
 
 func (s *Server) publicReceipt(w http.ResponseWriter, r *http.Request) {
-	rec, err := s.Svc.ReceiptByNumber(r.Context(), chi.URLParam(r, "number"))
+	rec, err := s.Svc.ReceiptByRef(r.Context(), chi.URLParam(r, "number"))
 	s.ok(w, rec, err)
 }
 
 func (s *Server) publicReceiptPDF(w http.ResponseWriter, r *http.Request) {
-	rec, err := s.Svc.ReceiptByNumber(r.Context(), chi.URLParam(r, "number"))
+	rec, err := s.Svc.ReceiptByRef(r.Context(), chi.URLParam(r, "number"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -2015,7 +2048,7 @@ func (s *Server) publicReceiptPDF(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
-	rec, err := s.Svc.ReceiptByNumber(r.Context(), chi.URLParam(r, "number"))
+	rec, err := s.Svc.ReceiptByRef(r.Context(), chi.URLParam(r, "number"))
 	if err != nil {
 		writeJSON(w, 404, map[string]any{"genuine": false, "message": "We couldn't find that receipt."})
 		return

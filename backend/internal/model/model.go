@@ -86,9 +86,11 @@ type StockResetSchedule struct {
 }
 
 type Restaurant struct {
-	ID                  primitive.ObjectID `bson:"_id" json:"id"`
-	Name                string             `bson:"name" json:"name"`
-	Slug                string             `bson:"slug" json:"slug"`
+	ID   primitive.ObjectID `bson:"_id" json:"id"`
+	Name string             `bson:"name" json:"name"`
+	Slug string             `bson:"slug" json:"slug"`
+	// ReceiptPrefix starts every receipt number, so numbers are unique across restaurants.
+	ReceiptPrefix       string             `bson:"receiptPrefix,omitempty" json:"receiptPrefix,omitempty"`
 	Plan                string             `bson:"plan" json:"plan"`
 	Address             string             `bson:"address" json:"address"`
 	Phone               string             `bson:"phone" json:"phone"`
@@ -455,42 +457,48 @@ type BillingPayment struct {
 }
 
 type Receipt struct {
-	ID             primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID   primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	BranchID       primitive.ObjectID `bson:"branchId" json:"branchId"`
-	OrderID        primitive.ObjectID `bson:"orderId" json:"orderId"`
-	Number         string             `bson:"number" json:"number"`
-	GuestName      string             `bson:"guestName" json:"guestName"`
-	GuestProfileID primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
-	TableLabel     string             `bson:"tableLabel" json:"tableLabel"`
-	Lines          []OrderLine        `bson:"lines" json:"lines"`
-	Subtotal       int64              `bson:"subtotal" json:"subtotal"`
-	Discount       int64              `bson:"discount" json:"discount"`
-	CouponLabel    string             `bson:"couponLabel,omitempty" json:"couponLabel,omitempty"`
-	ServiceCharge  int64              `bson:"serviceCharge" json:"serviceCharge"`
-	ServiceBps     int                `bson:"serviceBps" json:"serviceBps"`
-	Tax            int64              `bson:"tax" json:"tax"`
-	TaxLabel       string             `bson:"taxLabel" json:"taxLabel"`
-	Tip            int64              `bson:"tip" json:"tip"`
-	Total          int64              `bson:"total" json:"total"`
-	PaymentMethod  string             `bson:"paymentMethod" json:"paymentMethod"`
-	CashTendered   int64              `bson:"cashTendered,omitempty" json:"cashTendered,omitempty"`
-	CashChange     int64              `bson:"cashChange,omitempty" json:"cashChange,omitempty"`
-	Currency       string             `bson:"currency" json:"currency"`
-	CouponCode     string             `bson:"couponCode,omitempty" json:"couponCode,omitempty"`
-	CouponOffer    string             `bson:"couponOffer,omitempty" json:"couponOffer,omitempty"`
-	CouponTerms    string             `bson:"couponTerms,omitempty" json:"couponTerms,omitempty"`
-	VerifyURL      string             `bson:"verifyUrl,omitempty" json:"verifyUrl,omitempty"`
-	PDFKey         string             `bson:"pdfKey,omitempty" json:"pdfKey,omitempty"`
-	CreatedAt      time.Time          `bson:"createdAt" json:"createdAt"`
-	RestaurantName string             `bson:"restaurantName" json:"restaurantName"`
-	BranchName     string             `bson:"branchName,omitempty" json:"branchName,omitempty"`
-	Address        string             `bson:"address" json:"address"`
-	Phone          string             `bson:"phone,omitempty" json:"phone,omitempty"`
-	ContactEmail   string             `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
-	Website        string             `bson:"website,omitempty" json:"website,omitempty"`
-	LogoURL        string             `bson:"logoUrl,omitempty" json:"logoUrl,omitempty"`
-	LogoKey        string             `bson:"logoKey,omitempty" json:"-"`
+	ID           primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	BranchID     primitive.ObjectID `bson:"branchId" json:"branchId"`
+	OrderID      primitive.ObjectID `bson:"orderId" json:"orderId"`
+	// Number is printed on the receipt: the restaurant's prefix and a running count.
+	Number string `bson:"number" json:"number"`
+	// LinkToken is the unguessable part of the receipt's public link (/r/{token}).
+	LinkToken string `bson:"linkToken,omitempty" json:"linkToken,omitempty"`
+	// LegacyNumberLink marks receipts issued before link tokens, whose links
+	// (/r/{number}) were already sent to guests and keep working.
+	LegacyNumberLink bool               `bson:"legacyNumberLink,omitempty" json:"-"`
+	GuestName        string             `bson:"guestName" json:"guestName"`
+	GuestProfileID   primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
+	TableLabel       string             `bson:"tableLabel" json:"tableLabel"`
+	Lines            []OrderLine        `bson:"lines" json:"lines"`
+	Subtotal         int64              `bson:"subtotal" json:"subtotal"`
+	Discount         int64              `bson:"discount" json:"discount"`
+	CouponLabel      string             `bson:"couponLabel,omitempty" json:"couponLabel,omitempty"`
+	ServiceCharge    int64              `bson:"serviceCharge" json:"serviceCharge"`
+	ServiceBps       int                `bson:"serviceBps" json:"serviceBps"`
+	Tax              int64              `bson:"tax" json:"tax"`
+	TaxLabel         string             `bson:"taxLabel" json:"taxLabel"`
+	Tip              int64              `bson:"tip" json:"tip"`
+	Total            int64              `bson:"total" json:"total"`
+	PaymentMethod    string             `bson:"paymentMethod" json:"paymentMethod"`
+	CashTendered     int64              `bson:"cashTendered,omitempty" json:"cashTendered,omitempty"`
+	CashChange       int64              `bson:"cashChange,omitempty" json:"cashChange,omitempty"`
+	Currency         string             `bson:"currency" json:"currency"`
+	CouponCode       string             `bson:"couponCode,omitempty" json:"couponCode,omitempty"`
+	CouponOffer      string             `bson:"couponOffer,omitempty" json:"couponOffer,omitempty"`
+	CouponTerms      string             `bson:"couponTerms,omitempty" json:"couponTerms,omitempty"`
+	VerifyURL        string             `bson:"verifyUrl,omitempty" json:"verifyUrl,omitempty"`
+	PDFKey           string             `bson:"pdfKey,omitempty" json:"pdfKey,omitempty"`
+	CreatedAt        time.Time          `bson:"createdAt" json:"createdAt"`
+	RestaurantName   string             `bson:"restaurantName" json:"restaurantName"`
+	BranchName       string             `bson:"branchName,omitempty" json:"branchName,omitempty"`
+	Address          string             `bson:"address" json:"address"`
+	Phone            string             `bson:"phone,omitempty" json:"phone,omitempty"`
+	ContactEmail     string             `bson:"contactEmail,omitempty" json:"contactEmail,omitempty"`
+	Website          string             `bson:"website,omitempty" json:"website,omitempty"`
+	LogoURL          string             `bson:"logoUrl,omitempty" json:"logoUrl,omitempty"`
+	LogoKey          string             `bson:"logoKey,omitempty" json:"-"`
 }
 
 type Coupon struct {
@@ -566,11 +574,15 @@ type GuestProfile struct {
 type OTP struct {
 	ID           primitive.ObjectID `bson:"_id" json:"id"`
 	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	Destination  string             `bson:"destination" json:"destination"`
-	CodeHash     string             `bson:"codeHash" json:"-"`
-	ExpiresAt    time.Time          `bson:"expiresAt" json:"expiresAt"`
-	Attempts     int                `bson:"attempts" json:"attempts"`
-	CreatedAt    time.Time          `bson:"createdAt" json:"createdAt"`
+	TableID      primitive.ObjectID `bson:"tableId,omitempty" json:"-"`
+	// Purpose is empty for table codes and "receipts" for receipt lookup.
+	Purpose     string     `bson:"purpose,omitempty" json:"-"`
+	UsedAt      *time.Time `bson:"usedAt,omitempty" json:"-"`
+	Destination string     `bson:"destination" json:"destination"`
+	CodeHash    string     `bson:"codeHash" json:"-"`
+	ExpiresAt   time.Time  `bson:"expiresAt" json:"expiresAt"`
+	Attempts    int        `bson:"attempts" json:"attempts"`
+	CreatedAt   time.Time  `bson:"createdAt" json:"createdAt"`
 }
 
 type WaiterCall struct {

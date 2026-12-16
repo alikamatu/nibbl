@@ -21,6 +21,8 @@ type VerifyRes = {
   channel?: string;
   reference?: string;
   receiptNumber?: string;
+  /** What the receipt's public link carries (an unguessable token). */
+  receiptRef?: string;
   gatewayMessage?: string;
 };
 
@@ -213,7 +215,7 @@ function PayReturn() {
             </LinkButton>
             {res?.receiptNumber ? (
               <LinkButton
-                href={`/r/${res.receiptNumber}`}
+                href={`/r/${res.receiptRef || res.receiptNumber}`}
                 size="lg"
                 variant="dark"
                 block

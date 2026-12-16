@@ -443,7 +443,7 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 	if err != nil {
 		return nil, nil, err
 	}
-	num, err := s.nextNumber(ctx, rest.ID, "NBL")
+	num, err := s.nextReceiptNumber(ctx, rest)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -505,8 +505,9 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		LogoKey:        rest.LogoKey,
 		Currency:       rest.Currency,
 	}
+	rec.LinkToken = newLinkToken()
 	if rest.ReceiptQR {
-		rec.VerifyURL = s.Cfg.AppBaseURL + "/verify/" + num
+		rec.VerifyURL = s.Cfg.AppBaseURL + "/verify/" + rec.LinkToken
 	}
 	if _, err := s.c("receipts").InsertOne(ctx, rec); err != nil {
 		return nil, nil, err
@@ -554,7 +555,7 @@ func (s *Service) emailGuestReceipt(ctx context.Context, rest model.Restaurant, 
 		messaging.Person{Name: profile.Name, Email: profile.Email},
 		rest.Name, rec.Number, rec.TableLabel,
 		money.Format(rec.Total, rest.Currency),
-		brand.Link("/r/"+rec.Number),
+		brand.Link("/r/"+receiptRef(rec)),
 		unsub,
 	)
 	_ = s.sendGuestEmail(ctx, rest, profile.ID, primitive.NilObjectID, profile.Email, m)
@@ -709,6 +710,7 @@ func (s *Service) PaymentStatus(ctx context.Context, reference string) (map[stri
 	var rec model.Receipt
 	if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": order.ID}).Decode(&rec); err == nil {
 		out["receiptNumber"] = rec.Number
+		out["receiptRef"] = receiptRef(rec)
 	}
 	return out, nil
 }

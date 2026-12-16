@@ -171,7 +171,7 @@ export default function ReceiptPage() {
         <div className="mt-6 grid gap-2 sm:grid-cols-2">
           <a
             className="u-btn u-btn-primary u-btn-lg u-btn-block"
-            href={`${API}/api/r/${rec.number}/pdf`}
+            href={`${API}/api/r/${encodeURIComponent(number)}/pdf`}
           >
             <IconDownload size={18} />
             <span>Download PDF</span>

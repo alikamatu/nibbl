@@ -80,3 +80,23 @@ func TestRateLimiterSharedAcrossInstances(t *testing.T) {
 		t.Fatalf("server A hit 3: got %d, want 429", code)
 	}
 }
+
+func TestWritesOnlyLeavesReadsFree(t *testing.T) {
+	l := newRateLimiter(1, time.Minute)
+	h := writesOnly(l)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	call := func(method string) int {
+		req := httptest.NewRequest(method, "/api/t/x/calls", nil)
+		req.RemoteAddr = "1.2.3.4:5555"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if call("POST") != 204 || call("POST") != 429 {
+		t.Fatal("the second write in the window should be refused")
+	}
+	for i := 0; i < 5; i++ {
+		if call("GET") != 204 {
+			t.Fatal("reading the menu must never be rate-limited")
+		}
+	}
+}

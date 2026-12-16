@@ -21,6 +21,7 @@ import { printGuestReceipt, type ThermalReceipt } from "@/lib/thermalPrint";
 type Rec = {
   id: string;
   number: string;
+  linkToken?: string;
   tableLabel: string;
   guestName: string;
   total: number;
@@ -96,7 +97,9 @@ export default function ReceiptsPage() {
   async function printThermal(r: Rec) {
     setBusy(`print:${r.id}`);
     try {
-      const full = await api<ThermalReceipt>(`/api/r/${encodeURIComponent(r.number)}`);
+      const full = await api<ThermalReceipt>(
+        `/api/r/${encodeURIComponent(r.linkToken || r.number)}`
+      );
       const prefs = loadKitchenPrefs();
       await printGuestReceipt(full, { paperWidth: prefs.paperWidth });
       toast.success(`Receipt ${r.number} sent to ${prefs.paperWidth} printer.`);
@@ -217,7 +220,7 @@ export default function ReceiptsPage() {
               <div className="min-w-0 flex-1">
                 <Link
                   className="font-mono text-[15px] font-semibold text-scan hover:underline"
-                  href={`/r/${r.number}`}
+                  href={`/r/${r.linkToken || r.number}`}
                 >
                   {r.number}
                 </Link>

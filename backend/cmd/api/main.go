@@ -68,6 +68,11 @@ func main() {
 		DB: database, Cache: cacheStore, Store: store, Hub: hub, Pay: pay.New(cfg),
 		Sender: sender, Mailer: mailer(cfg), Cfg: cfg,
 	}
+	// Older receipts get link tokens and restaurants get receipt prefixes.
+	// Only records missing them are touched, so this is quick after the first run.
+	if err := svc.BackfillReceiptRefs(ctx); err != nil {
+		log.Fatalf("receipts backfill: %v", err)
+	}
 	go svc.RunJobs(ctx)
 	srv := &http.Server{
 		Addr:              cfg.Addr,

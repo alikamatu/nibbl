@@ -133,11 +133,15 @@ func TestNoPrivilegeEscalation(t *testing.T) {
 	leadID, _ := primitive.ObjectIDFromHex(lead.ID)
 	leadSt, leadActor := w.member(t, rbac.KeyCustom, leadID, primitive.NilObjectID)
 
+	// People choose their own passwords: setting one for them is refused.
+	_, err = s.SaveStaff(ctx, owner, primitive.NilObjectID, StaffInput{Name: "Pat", Email: "pat@example.com", Password: "a long safe passphrase", Role: rbac.KeyWaiter})
+	wantStatus(t, "set someone's password", err, 400)
+
 	_, err = s.CreateRole(ctx, leadActor, RoleInput{Name: "Sneaky", Permissions: []string{"orders.cancel"}})
 	wantStatus(t, "grant a permission you lack", err, 403)
-	_, err = s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "New", Email: "new@example.com", Password: "a long safe passphrase", Role: rbac.KeyManager})
+	_, err = s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "New", Email: "new@example.com", Role: rbac.KeyManager})
 	wantStatus(t, "assign a role above yours", err, 403)
-	_, err = s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "Boss", Email: "boss@example.com", Password: "a long safe passphrase", Role: rbac.KeyOwner})
+	_, err = s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "Boss", Email: "boss@example.com", Role: rbac.KeyOwner})
 	wantStatus(t, "make an owner", err, 403)
 	_, err = s.UpdateRole(ctx, leadActor, leadID, RoleInput{Name: "Team lead", Permissions: []string{"staff.create"}})
 	wantStatus(t, "edit your own role", err, 403)
@@ -154,7 +158,7 @@ func TestNoPrivilegeEscalation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "Kofi", Email: "kofi@example.com", Password: "a long safe passphrase", Role: rbac.KeyCustom, RoleID: host.ID}); err != nil {
+	if _, err := s.SaveStaff(ctx, leadActor, primitive.NilObjectID, StaffInput{Name: "Kofi", Email: "kofi@example.com", Role: rbac.KeyCustom, RoleID: host.ID}); err != nil {
 		t.Fatal(err)
 	}
 }

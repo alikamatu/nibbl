@@ -57,7 +57,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 	}
 
 	olive := model.Restaurant{
-		ID: primitive.NewObjectID(), Name: "Olive & Oak", Slug: "olive-and-oak", Plan: model.PlanPro,
+		ID: primitive.NewObjectID(), Name: "Olive & Oak", Slug: "olive-and-oak", ReceiptPrefix: "OLVK", Plan: model.PlanPro,
 		Address: "12 Market Street", Phone: "+15550101000", Timezone: "UTC", Currency: "GHS",
 		ServiceChargeBps: 1000, TaxBps: 700, TaxLabel: "Tax",
 		GoogleReviewURL: "https://www.google.com/search?q=Olive+and+Oak",
@@ -188,6 +188,9 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 				ServiceCharge: tot.Service, ServiceBps: 1000, Tax: tot.Tax, TaxLabel: "Tax", Total: tot.Total,
 				PaymentMethod: "card", Currency: olive.Currency, CreatedAt: when, RestaurantName: olive.Name, Address: olive.Address,
 				VerifyURL: cfg.AppBaseURL + "/verify/" + number,
+				// Demo receipts look like ones issued before link tokens, so the
+				// documented /r/NBL-000482 link works. New receipts open only by token.
+				LinkToken: primitive.NewObjectID().Hex(), LegacyNumberLink: true,
 			})
 		}
 	}
@@ -308,7 +311,7 @@ func Run(ctx context.Context, database *mongo.Database, cfg config.Config) (Summ
 	}
 
 	harbour := model.Restaurant{
-		ID: primitive.NewObjectID(), Name: "Harbour Counter", Slug: "harbour-counter", Plan: model.PlanStarter, Currency: "GHS",
+		ID: primitive.NewObjectID(), Name: "Harbour Counter", Slug: "harbour-counter", ReceiptPrefix: "HRBR", Plan: model.PlanStarter, Currency: "GHS",
 		Address: "8 Dock Road", Timezone: "UTC", ServiceChargeBps: 0, TaxBps: 0, TaxLabel: "Tax",
 		WelcomePercent: 10, WelcomeDays: 30, StreakVisits: 3, MessageCredits: 0, CreatedAt: now, QuietHours: []model.QuietWindow{},
 		Onboarding: onboarded(now),

@@ -266,18 +266,24 @@ func (s *Service) ownOrder(ctx context.Context, actor Actor, id primitive.Object
 }
 
 func (s *Service) nextNumber(ctx context.Context, restID primitive.ObjectID, prefix string) (string, error) {
+	n, err := s.nextSeq(ctx, restID, prefix)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s-%06d", prefix, n), nil
+}
+
+// nextSeq counts up one of a restaurant's sequences (order numbers, receipts).
+func (s *Service) nextSeq(ctx context.Context, restID primitive.ObjectID, key string) (int, error) {
 	var res struct {
 		N int `bson:"n"`
 	}
 	err := s.c("counters").FindOneAndUpdate(ctx,
-		bson.M{"_id": restID.Hex() + ":" + prefix},
+		bson.M{"_id": restID.Hex() + ":" + key},
 		bson.M{"$inc": bson.M{"n": 1}},
 		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
 	).Decode(&res)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s-%06d", prefix, res.N), nil
+	return res.N, err
 }
 
 func NormPhone(p string) string {

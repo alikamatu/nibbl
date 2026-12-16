@@ -564,7 +564,7 @@ func (s *Service) ResendReceipt(ctx context.Context, actor Actor, id primitive.O
 	if to == "" {
 		return E(400, "This guest has no "+channel+" on file.")
 	}
-	link := s.Cfg.AppBaseURL + "/r/" + rec.Number
+	link := s.ReceiptLink(rec)
 	unsub := ""
 	if profile.UnsubToken != "" {
 		unsub = s.Cfg.AppBaseURL + "/unsubscribe/" + profile.UnsubToken

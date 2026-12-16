@@ -44,7 +44,13 @@ type OrderView = {
     }[];
     splits: { id: string; label: string; amount: number; status: string }[];
   };
-  receipt?: { number: string; couponCode?: string; couponOffer?: string; total: number } | null;
+  receipt?: {
+    number: string;
+    linkToken?: string;
+    couponCode?: string;
+    couponOffer?: string;
+    total: number;
+  } | null;
   feedback?: SavedFeedback | null;
 };
 
@@ -499,7 +505,7 @@ export default function OrderPage() {
 
       {view.receipt && (
         <LinkButton
-          href={`/r/${view.receipt.number}`}
+          href={`/r/${view.receipt.linkToken || view.receipt.number}`}
           variant="dark"
           size="lg"
           block

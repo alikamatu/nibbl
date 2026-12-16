@@ -94,6 +94,21 @@ func (t Tokens) SignGuest(p model.GuestProfile, ttl time.Duration) (string, erro
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
 }
 
+// SignReceiptLookup proves someone holds phone (E.164 digits) for a short
+// while, so they can list their receipts. It opens nothing else.
+func (t Tokens) SignReceiptLookup(phone string, ttl time.Duration) (string, error) {
+	now := time.Now().UTC()
+	claims := Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   phone,
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+		Kind: "receipts",
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.Secret)
+}
+
 func (t Tokens) Parse(raw string) (*Claims, error) {
 	var claims Claims
 	_, err := jwt.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {

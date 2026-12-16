@@ -38,6 +38,9 @@ type Config struct {
 	ArkeselSandbox        bool
 	ArkeselWebhookSecret  string
 	ArkeselDefaultCountry string
+	// OTPSMSCountries are the country codes one-time codes may be texted to.
+	// Empty means only ArkeselDefaultCountry.
+	OTPSMSCountries       []string
 	WhatsAppAccessToken   string
 	WhatsAppPhoneNumberID string
 	WhatsAppAPIVersion    string
@@ -111,6 +114,7 @@ func Load() Config {
 		ArkeselSandbox:        strings.EqualFold(strings.TrimSpace(env("ARKESEL_SANDBOX", "false")), "true"),
 		ArkeselWebhookSecret:  strings.TrimSpace(env("ARKESEL_WEBHOOK_SECRET", "")),
 		ArkeselDefaultCountry: strings.TrimSpace(env("ARKESEL_DEFAULT_COUNTRY", "233")),
+		OTPSMSCountries:       splitList(env("OTP_SMS_COUNTRIES", "")),
 		WhatsAppAccessToken:   strings.TrimSpace(env("WHATSAPP_ACCESS_TOKEN", "")),
 		WhatsAppPhoneNumberID: strings.TrimSpace(env("WHATSAPP_PHONE_NUMBER_ID", "")),
 		WhatsAppAPIVersion:    strings.TrimSpace(env("WHATSAPP_API_VERSION", "v21.0")),
@@ -210,4 +214,15 @@ func loadDotEnv(paths ...string) {
 			}
 		}
 	}
+}
+
+// splitList reads a comma-separated setting, dropping blanks.
+func splitList(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
