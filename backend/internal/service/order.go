@@ -137,34 +137,8 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 			return err
 		}
 		order.Number = num
-		if code != nil {
-			if code.OneTime {
-				res, err := s.c("coupon_codes").UpdateOne(ctx,
-					bson.M{"_id": code.ID, "status": model.CouponIssued},
-					bson.M{"$set": bson.M{"status": model.CouponReserved, "reservedOrderId": order.ID}},
-				)
-				if err != nil {
-					return err
-				}
-				if res.ModifiedCount == 0 {
-					return E(409, "This coupon has already been used.")
-				}
-			} else {
-				filter := bson.M{"_id": code.ID, "status": model.CouponIssued}
-				if code.MaxUses > 0 {
-					filter["usedCount"] = bson.M{"$lt": code.MaxUses}
-				}
-				res, err := s.c("coupon_codes").UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"usedCount": 1}})
-				if err != nil {
-					return err
-				}
-				if res.ModifiedCount == 0 {
-					return E(409, "This promo code has reached its usage limit.")
-				}
-				if !code.CouponID.IsZero() {
-					_, _ = s.c("coupons").UpdateByID(ctx, code.CouponID, bson.M{"$inc": bson.M{"usedCount": 1}})
-				}
-			}
+		if err := s.claimCoupon(ctx, code, order.ID); err != nil {
+			return err
 		}
 		if _, err := s.c("orders").InsertOne(ctx, order); err != nil {
 			return err
@@ -180,6 +154,42 @@ func (s *Service) PlaceOrderWithTip(ctx context.Context, token, couponCode strin
 	s.emit(tc.Restaurant.ID, tc.Table.ID, "cart.updated", cart)
 	order.Normalize()
 	return order, nil
+}
+
+// claimCoupon reserves a coupon code for an order inside the order's
+// transaction: one-time codes are held for it, shared codes count a use.
+func (s *Service) claimCoupon(ctx mongo.SessionContext, code *model.CouponCode, orderID primitive.ObjectID) error {
+	if code == nil {
+		return nil
+	}
+	if code.OneTime {
+		res, err := s.c("coupon_codes").UpdateOne(ctx,
+			bson.M{"_id": code.ID, "status": model.CouponIssued},
+			bson.M{"$set": bson.M{"status": model.CouponReserved, "reservedOrderId": orderID}},
+		)
+		if err != nil {
+			return err
+		}
+		if res.ModifiedCount == 0 {
+			return E(409, "This coupon has already been used.")
+		}
+		return nil
+	}
+	filter := bson.M{"_id": code.ID, "status": model.CouponIssued}
+	if code.MaxUses > 0 {
+		filter["usedCount"] = bson.M{"$lt": code.MaxUses}
+	}
+	res, err := s.c("coupon_codes").UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"usedCount": 1}})
+	if err != nil {
+		return err
+	}
+	if res.ModifiedCount == 0 {
+		return E(409, "This promo code has reached its usage limit.")
+	}
+	if !code.CouponID.IsZero() {
+		_, _ = s.c("coupons").UpdateByID(ctx, code.CouponID, bson.M{"$inc": bson.M{"usedCount": 1}})
+	}
+	return nil
 }
 
 // SetOrderTip updates the tip on an unpaid order before checkout starts.
@@ -321,10 +331,18 @@ func (s *Service) SetOrderStatus(ctx context.Context, actor Actor, orderID primi
 	if allowed[order.Status] != status {
 		return model.Order{}, E(409, "Move the order one step at a time.")
 	}
+	if status == model.OrderServed && order.OrderType() == model.OrderTypeDelivery {
+		return model.Order{}, E(409, "Delivery orders are finished by the rider. Send it out from Deliveries.")
+	}
 	now := s.now()
 	order.Status = status
 	order.UpdatedAt = now
 	set := bson.M{"status": status, "updatedAt": now}
+	if status == model.OrderServed && order.Fulfilment != nil {
+		// A pickup order is served when the customer collects it.
+		order.Fulfilment.CompletedAt = &now
+		set["fulfilment.completedAt"] = now
+	}
 	if status == model.OrderPreparing && order.AcceptedAt == nil {
 		order.AcceptedAt = &now
 		set["acceptedAt"] = now
@@ -598,7 +616,7 @@ func (s *Service) ListOrdersFiltered(ctx context.Context, actor Actor, branchID 
 	}
 	if from.IsZero() && to.IsZero() {
 		filter["$or"] = []bson.M{
-			{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady}}},
+			{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady, model.OrderOutForDelivery}}},
 			{"status": model.OrderServed, "updatedAt": bson.M{"$gte": s.now().Add(-18 * time.Hour)}},
 		}
 	} else {
@@ -613,7 +631,7 @@ func (s *Service) ListOrdersFiltered(ctx context.Context, actor Actor, branchID 
 		if to.IsZero() || !to.Before(s.now().Add(-time.Hour)) {
 			filter["$or"] = []bson.M{
 				{"createdAt": rng},
-				{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady}}},
+				{"status": bson.M{"$in": []string{model.OrderNew, model.OrderPreparing, model.OrderReady, model.OrderOutForDelivery}}},
 			}
 		} else {
 			filter["createdAt"] = rng

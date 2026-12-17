@@ -56,7 +56,7 @@ func TestNoUndeclaredAPIRoutes(t *testing.T) {
 	}
 	public := []string{
 		"/api/auth/login", "/api/auth/signup", "/api/auth/verify", "/api/auth/forgot", "/api/auth/reset",
-		"/api/invites/",
+		"/api/invites/", "/api/s/",
 		"/api/ws", "/api/webhooks/", "/api/files/", "/api/payments/", "/api/guest/", "/api/r/",
 		"/api/verify/", "/api/c/", "/api/unsubscribe/", "/api/t/", "/api/support",
 	}

@@ -70,6 +70,7 @@ func (s *Service) RunJobs(ctx context.Context) {
 			_, _ = s.ProcessDueJobs(ctx, 25)
 		case <-stockTick.C:
 			s.ProcessDueStockResets(ctx)
+			s.ExpireUnpaidOnlineOrders(ctx)
 		}
 	}
 }

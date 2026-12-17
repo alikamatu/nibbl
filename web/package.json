@@ -12,6 +12,7 @@
     "clean": "rm -rf .next out tsconfig.tsbuildinfo"
   },
   "dependencies": {
+    "leaflet": "^1.9.4",
     "next": "14.2.15",
     "react": "18.3.1",
     "react-dom": "18.3.1"
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@nibbl/eslint-config": "workspace:*",
     "@nibbl/typescript-config": "workspace:*",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "20.16.5",
     "@types/react": "18.3.5",
     "@types/react-dom": "18.3.0",

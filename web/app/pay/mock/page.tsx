@@ -31,6 +31,9 @@ function MockPay() {
   const reference = q.get("reference") || "";
   const token = q.get("token") || "";
   const orderId = q.get("order") || "";
+  // Online orders aren't tied to a table: they return to their tracking page.
+  const rawNext = q.get("next") || "";
+  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "";
   const initialChannel = q.get("channel") === "mobile_money" ? "mobile_money" : "card";
   const [channel, setChannel] = useState<"card" | "mobile_money">(initialChannel);
   const [summary, setSummary] = useState<OrderSummary["order"] | null>(null);
@@ -61,7 +64,7 @@ function MockPay() {
         body: JSON.stringify({ reference, channel }),
       });
       const id = orderId || res.order.id;
-      window.location.href = token ? `/t/${token}/order/${id}` : "/";
+      window.location.href = next || (token ? `/t/${token}/order/${id}` : "/");
     } catch (e) {
       setErr(
         e instanceof Error

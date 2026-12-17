@@ -12,6 +12,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/cache"
 	"github.com/nibbl-menu/nibbl/internal/config"
 	"github.com/nibbl-menu/nibbl/internal/db"
+	"github.com/nibbl-menu/nibbl/internal/geo"
 	"github.com/nibbl-menu/nibbl/internal/httpapi"
 	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/pay"
@@ -67,6 +68,12 @@ func main() {
 	svc := &service.Service{
 		DB: database, Cache: cacheStore, Store: store, Hub: hub, Pay: pay.New(cfg),
 		Sender: sender, Mailer: mailer(cfg), Cfg: cfg,
+	}
+	if u := cfg.GeocoderURL; u != "" && u != "off" {
+		svc.Geo = geo.NewPhoton(u, "Nibbl/1.0 (restaurant ordering; "+cfg.APIPublicURL+")")
+		log.Printf("address search: %s (country %s)", u, cfg.GeoCountry)
+	} else {
+		log.Printf("address search: off (set GEOCODER_URL to a Photon server)")
 	}
 	// Older receipts get link tokens and restaurants get receipt prefixes.
 	// Only records missing them are touched, so this is quick after the first run.

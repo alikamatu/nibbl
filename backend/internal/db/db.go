@@ -51,8 +51,19 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "status", Value: 1}}},
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "tableId", Value: 1}, {Key: "createdAt", Value: -1}}},
 			{Keys: bson.D{{Key: "guestProfileId", Value: 1}, {Key: "paidAt", Value: -1}}},
+			// Deliveries board and unpaid online orders that expire.
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "type", Value: 1}, {Key: "status", Value: 1}}},
+			{Keys: bson.D{{Key: "channel", Value: 1}, {Key: "status", Value: 1}, {Key: "createdAt", Value: 1}}},
 		}},
-		{"payments", []mongo.IndexModel{{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()}}},
+		{"payments", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()},
+			{Keys: bson.D{{Key: "orderId", Value: 1}, {Key: "status", Value: 1}}},
+		}},
+		{"refunds", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "orderId", Value: 1}, {Key: "createdAt", Value: 1}}},
+			{Keys: bson.D{{Key: "paymentRef", Value: 1}, {Key: "status", Value: 1}}},
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},
+		}},
 		{"billing_payments", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()},
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "createdAt", Value: -1}}},

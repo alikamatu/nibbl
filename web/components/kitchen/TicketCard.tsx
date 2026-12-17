@@ -20,6 +20,9 @@ export type KitchenOrder = {
   number: string;
   tableLabel: string;
   guestName?: string;
+  /** dine_in (or missing), pickup or delivery. */
+  type?: string;
+  fulfilment?: { scheduledFor?: string; readyBy?: string };
   status: string;
   paymentStatus: string;
   total: number;
@@ -143,6 +146,14 @@ export function TicketCard({
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-medium opacity-85">
             <span className="font-mono font-semibold">{order.number}</span>
             {order.guestName ? <span>· {order.guestName}</span> : null}
+            {order.type === "pickup" || order.type === "delivery" ? (
+              <span className="font-semibold">
+                · {order.fulfilment?.scheduledFor ? "For" : "Due"}{" "}
+                {new Date(
+                  order.fulfilment?.scheduledFor || order.fulfilment?.readyBy || order.createdAt
+                ).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+              </span>
+            ) : null}
             {printedCount > 0 ? (
               <span className="font-semibold">
                 · Printed{printedCount > 1 ? ` ${printedCount}×` : ""}

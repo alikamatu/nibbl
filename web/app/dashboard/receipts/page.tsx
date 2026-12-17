@@ -17,9 +17,12 @@ import { API, money, when } from "@/lib/format";
 import { loadKitchenPrefs } from "@/lib/kitchenPrefs";
 import { useAccess } from "@/lib/rbac";
 import { printGuestReceipt, type ThermalReceipt } from "@/lib/thermalPrint";
+import { RefundSheet, type RefundTarget } from "@/components/dash/RefundSheet";
 
 type Rec = {
   id: string;
+  orderId: string;
+  refundedAmount?: number;
   number: string;
   linkToken?: string;
   tableLabel: string;
@@ -48,6 +51,8 @@ export default function ReceiptsPage() {
   const [q, setQ] = useState("");
   const [method, setMethod] = useState("all");
   const [busy, setBusy] = useState("");
+  const [refund, setRefund] = useState<RefundTarget | null>(null);
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     const t = setTimeout(
@@ -64,7 +69,7 @@ export default function ReceiptsPage() {
     );
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, method, filter.fromIso, filter.toIso, filter.branchId]);
+  }, [q, method, filter.fromIso, filter.toIso, filter.branchId, version]);
 
   const summary = useMemo(() => {
     const list = rows ?? [];
@@ -230,6 +235,13 @@ export default function ReceiptsPage() {
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
                 <span className="money text-[15px] font-semibold">{money(r.total, currency)}</span>
+                {r.refundedAmount ? (
+                  <Badge tone={r.refundedAmount >= r.total ? "red" : "amber"}>
+                    {r.refundedAmount >= r.total
+                      ? "Refunded"
+                      : `${money(r.refundedAmount, currency)} refunded`}
+                  </Badge>
+                ) : null}
                 {r.paymentMethod ? (
                   <Badge className="hidden capitalize sm:inline-flex">
                     {r.paymentMethod.replace(/_/g, " ")}
@@ -261,11 +273,33 @@ export default function ReceiptsPage() {
                     <IconSend size={17} />
                   </Button>
                 ) : null}
+                {can("orders.refund") && (r.refundedAmount || 0) < r.total ? (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() =>
+                      setRefund({
+                        orderId: r.orderId,
+                        number: r.number,
+                        total: r.total,
+                        refunded: r.refundedAmount || 0,
+                        currency,
+                      })
+                    }
+                  >
+                    Refund
+                  </Button>
+                ) : null}
               </div>
             </li>
           ))}
         </ul>
       )}
+      <RefundSheet
+        target={refund}
+        onClose={() => setRefund(null)}
+        onDone={() => setVersion((v) => v + 1)}
+      />
     </>
   );
 }

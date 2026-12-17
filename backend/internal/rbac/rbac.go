@@ -45,6 +45,17 @@ var Modules = []Module{
 		{Key: "serve", Label: "Mark orders served", Denied: "mark orders served"},
 		{Key: "payment", Label: "Record cash or card payments", Denied: "record payments", Sensitive: true},
 		{Key: "cancel", Label: "Cancel orders", Denied: "cancel orders", Sensitive: true},
+		{Key: "refund", Label: "Refund paid orders", Denied: "refund orders", Sensitive: true},
+	}},
+	{Key: "online", Label: "Online ordering", Group: "Service", Help: "The public page for pickup and delivery orders.", Actions: []Action{
+		{Key: "view", Label: "See online ordering and its link", Denied: "see online ordering"},
+		{Key: "pause", Label: "Pause and resume online orders", Denied: "pause online orders"},
+		{Key: "update", Label: "Change hours, prep time, delivery areas and fees", Denied: "change online ordering", Sensitive: true},
+	}},
+	{Key: "deliveries", Label: "Deliveries", Group: "Service", Help: "Delivery orders and riders.", Actions: []Action{
+		{Key: "view", Label: "See deliveries", Denied: "see deliveries"},
+		{Key: "dispatch", Label: "Assign deliveries to riders", Denied: "assign deliveries"},
+		{Key: "deliver", Label: "Take deliveries and mark them delivered", Denied: "take deliveries"},
 	}},
 	{Key: "calls", Label: "Calls", Group: "Service", Help: "Guests calling a waiter or asking for the bill.", Actions: []Action{
 		{Key: "view", Label: "See table calls", Denied: "see table calls"},
@@ -116,6 +127,9 @@ var Modules = []Module{
 // Every permission, as constants so a typo is a compile error.
 const (
 	OrdersView, OrdersPrepare, OrdersServe, OrdersPayment, OrdersCancel Perm = "orders.view", "orders.prepare", "orders.serve", "orders.payment", "orders.cancel"
+	OrdersRefund                                                        Perm = "orders.refund"
+	OnlineView, OnlinePause, OnlineUpdate                               Perm = "online.view", "online.pause", "online.update"
+	DeliveriesView, DeliveriesDispatch, DeliveriesDeliver               Perm = "deliveries.view", "deliveries.dispatch", "deliveries.deliver"
 	CallsView, CallsUpdate                                              Perm = "calls.view", "calls.update"
 	TablesView, TablesCreate, TablesUpdate                              Perm = "tables.view", "tables.create", "tables.update"
 	ReceiptsView, ReceiptsSend, ReceiptsStatements                      Perm = "receipts.view", "receipts.send", "receipts.statements"
@@ -266,6 +280,7 @@ const (
 	KeyManager = "manager"
 	KeyWaiter  = "waiter"
 	KeyKitchen = "kitchen"
+	KeyRider   = "rider"
 	KeyCustom  = "custom"
 )
 
@@ -291,7 +306,9 @@ func (r SystemRole) Perms() Set {
 var SystemRoles = []SystemRole{
 	{Key: KeyOwner, Name: "Owner", Description: "Full access, including billing, roles and the team.", perms: NewSet(ordered...)},
 	{Key: KeyManager, Name: "Manager", Description: "Runs the restaurant day to day: service, menu, offers and guests. No access to the team, roles or settings.", perms: NewSet(
-		OrdersView, OrdersPrepare, OrdersServe, OrdersPayment, OrdersCancel,
+		OrdersView, OrdersPrepare, OrdersServe, OrdersPayment, OrdersCancel, OrdersRefund,
+		OnlineView, OnlinePause,
+		DeliveriesView, DeliveriesDispatch, DeliveriesDeliver,
 		CallsView, CallsUpdate,
 		TablesView, TablesCreate, TablesUpdate,
 		ReceiptsView, ReceiptsSend, ReceiptsStatements,
@@ -313,6 +330,9 @@ var SystemRoles = []SystemRole{
 	{Key: KeyKitchen, Name: "Chef / Kitchen", Description: "Cooks: sees the menu and the kitchen board, marks dishes ready or sold out.", perms: NewSet(
 		OrdersView, OrdersPrepare,
 		MenuView, MenuAvailability,
+	)},
+	{Key: KeyRider, Name: "Rider", Description: "Delivers online orders: sees their deliveries, marks them picked up and delivered.", perms: NewSet(
+		DeliveriesView, DeliveriesDeliver,
 	)},
 }
 

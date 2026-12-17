@@ -298,8 +298,8 @@ func (s *Service) deliverRich(ctx context.Context, msg model.Message, tpl *messa
 // notifyOrderReady alerts the guest by WhatsApp (with automatic SMS fallback) or
 // Arkesel SMS when the kitchen marks their order ready.
 func (s *Service) notifyOrderReady(ctx context.Context, order model.Order) {
-	if order.GuestProfileID.IsZero() {
-		return
+	if order.GuestProfileID.IsZero() || order.OrderType() == model.OrderTypeDelivery {
+		return // delivery customers hear when it's on its way instead
 	}
 	var profile model.GuestProfile
 	if err := s.c("guest_profiles").FindOne(ctx, bson.M{"_id": order.GuestProfileID, "restaurantId": order.RestaurantID}).Decode(&profile); err != nil {
@@ -320,6 +320,9 @@ func (s *Service) notifyOrderReady(ctx context.Context, order model.Order) {
 	if profile.Phone != "" {
 		_, _ = s.consumeMessageAllowance(ctx, &rest, 1, false)
 		body := fmt.Sprintf("Hi %s, your order %s at %s is ready (%s)!", name, orderRef, rest.Name, order.TableLabel)
+		if order.OrderType() == model.OrderTypePickup {
+			body = fmt.Sprintf("Hi %s, your order %s at %s is ready to collect.", name, orderRef, rest.Name)
+		}
 		tpl := &messaging.Template{
 			Name:       s.Cfg.WhatsAppTplOrderReady,
 			Language:   s.Cfg.WhatsAppTemplateLang,

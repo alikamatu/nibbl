@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"strings"
 	"time"
 
@@ -97,6 +98,14 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 		s.emit(order.RestaurantID, order.TableID, "orders.changed", order)
 		return PayStart{Order: order}, nil
 	}
+	callback := fmt.Sprintf("%s/pay/return?reference=%%s&token=%s&order=%s", s.Cfg.AppBaseURL, token, order.ID.Hex())
+	return s.beginPayment(ctx, tc.Restaurant, order, channel, splitID, email, callback, "")
+}
+
+// beginPayment starts a Paystack checkout for an order (or one share of it).
+// callback is the return page with "%s" where the reference goes. next is
+// the page the mock checkout returns to, for orders not tied to a table.
+func (s *Service) beginPayment(ctx context.Context, rest model.Restaurant, order model.Order, channel, splitID, email, callback, next string) (PayStart, error) {
 	amount := order.Total
 	if splitID != "" {
 		found := false
@@ -120,7 +129,7 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 	if channel == "mobile_money" {
 		payMethod = "mobile_money"
 	}
-	feeBps := model.PlanSpecFor(tc.Restaurant.Plan).OnlineFeeBps
+	feeBps := model.PlanSpecFor(rest.Plan).OnlineFeeBps
 	fee := ComputePlatformFee(amount, order.Total, order.Tip, feeBps)
 	ref := "nibbl_" + primitive.NewObjectID().Hex()
 	payment := model.Payment{
@@ -143,6 +152,9 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 	order.PaymentStatus = model.PayPending
 	if s.Pay == nil || s.Pay.Mock() {
 		q := "?reference=" + ref + "&channel=" + payMethod
+		if next != "" {
+			q += "&next=" + url.QueryEscape(next)
+		}
 		return PayStart{
 			Order:            order,
 			Reference:        ref,
@@ -166,22 +178,21 @@ func (s *Service) StartPayment(ctx context.Context, token string, orderID primit
 		channels = []string{"card"}
 	}
 	subaccount := ""
-	if code := strings.TrimSpace(tc.Restaurant.PaystackSubaccountCode); code != "" && !strings.HasPrefix(code, "ACCT_mock_") {
+	if code := strings.TrimSpace(rest.PaystackSubaccountCode); code != "" && !strings.HasPrefix(code, "ACCT_mock_") {
 		subaccount = code
 	}
-	callback := fmt.Sprintf("%s/pay/return?reference=%s&token=%s&order=%s", s.Cfg.AppBaseURL, ref, token, order.ID.Hex())
 	authURL, err := s.Pay.Initialize(ctx, pay.InitInput{
 		Email:             email,
 		Amount:            amount,
-		Currency:          tc.Restaurant.Currency,
+		Currency:          rest.Currency,
 		Reference:         ref,
-		CallbackURL:       callback,
+		CallbackURL:       fmt.Sprintf(callback, ref),
 		Channels:          channels,
 		Subaccount:        subaccount,
 		TransactionCharge: fee,
 		Metadata: map[string]any{
 			"restaurantId":   order.RestaurantID.Hex(),
-			"restaurantName": tc.Restaurant.Name,
+			"restaurantName": rest.Name,
 			"orderId":        order.ID.Hex(),
 			"orderNumber":    order.Number,
 			"tableLabel":     order.TableLabel,
@@ -261,6 +272,7 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	var paidProfile *model.GuestProfile
 	var autoReceiptPhone string
 	justPaid := false
+	var latePaid *model.Payment
 	err := s.tx(ctx, func(ctx mongo.SessionContext) error {
 		var payment model.Payment
 		err := s.c("payments").FindOne(ctx, bson.M{"reference": reference}).Decode(&payment)
@@ -298,7 +310,16 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 			return nil
 		}
 		if order.Status == model.OrderCancelled {
-			return E(409, "This order was cancelled.")
+			// Money arrived for an order that was already cancelled (say an
+			// unpaid online order that expired): record it, then refund it.
+			now := s.now()
+			if _, err := s.c("payments").UpdateByID(ctx, payment.ID, bson.M{"$set": bson.M{"status": "success", "paidAt": now, "method": method}}); err != nil {
+				return err
+			}
+			payment.Status = "success"
+			latePaid = &payment
+			outOrder = order
+			return nil
 		}
 		now := s.now()
 		if _, err := s.c("payments").UpdateByID(ctx, payment.ID, bson.M{"$set": bson.M{"status": "success", "paidAt": now, "method": method}}); err != nil {
@@ -329,6 +350,11 @@ func (s *Service) ConfirmReference(ctx context.Context, reference, method string
 	})
 	if err != nil {
 		return model.Order{}, nil, err
+	}
+	if latePaid != nil {
+		s.refundLatePayment(ctx, outOrder, *latePaid)
+		return outOrder, nil, &OpError{Code: 409, Reason: "refunded_late",
+			Msg: "This order was cancelled before your payment arrived, so your money is being refunded."}
 	}
 	if outReceipt != nil && outReceipt.PDFKey == "" {
 		s.attachPDF(ctx, outReceipt)
@@ -506,6 +532,10 @@ func (s *Service) finishPaid(ctx mongo.SessionContext, order *model.Order, rest 
 		Currency:       rest.Currency,
 	}
 	rec.LinkToken = newLinkToken()
+	rec.OrderType = order.Type
+	if order.Fulfilment != nil {
+		rec.DeliveryFee = order.Fulfilment.DeliveryFee
+	}
 	if rest.ReceiptQR {
 		rec.VerifyURL = s.Cfg.AppBaseURL + "/verify/" + rec.LinkToken
 	}
@@ -633,6 +663,15 @@ func (s *Service) ApplyWebhook(ctx context.Context, body []byte, signature strin
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return E(400, "That payment notice could not be read.")
 	}
+	if refundEvent(ev.Event) {
+		var re struct {
+			Data refundEventData `json:"data"`
+		}
+		if err := json.Unmarshal(body, &re); err != nil {
+			return E(400, "That refund notice could not be read.")
+		}
+		return s.ApplyRefundEvent(ctx, ev.Event, re.Data.TransactionReference, re.Data.Amount)
+	}
 	if ev.Event != "charge.success" || ev.Data.Status != "success" {
 		return nil
 	}
@@ -666,7 +705,10 @@ func (s *Service) ApplyWebhook(ctx context.Context, body []byte, signature strin
 		method = "card"
 	}
 	if _, _, err = s.ConfirmReference(ctx, ev.Data.Reference, method); err != nil {
-		return err
+		var op *OpError
+		if !errors.As(err, &op) || op.Reason != "refunded_late" {
+			return err
+		}
 	}
 	key := fmt.Sprintf("paystack:%s", ev.Data.Reference)
 	if ev.Data.ID != 0 {

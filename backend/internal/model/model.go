@@ -151,15 +151,18 @@ type Restaurant struct {
 	PayoutUpdatedAt        *time.Time `bson:"payoutUpdatedAt,omitempty" json:"payoutUpdatedAt,omitempty"`
 
 	// Subscription billing & 30-day free trial.
-	BillingStatus        string     `bson:"billingStatus,omitempty" json:"billingStatus,omitempty"`
-	BillingInterval      string     `bson:"billingInterval,omitempty" json:"billingInterval,omitempty"`
-	TrialEndsAt          *time.Time `bson:"trialEndsAt,omitempty" json:"trialEndsAt,omitempty"`
-	CurrentPeriodEnd     *time.Time `bson:"currentPeriodEnd,omitempty" json:"currentPeriodEnd,omitempty"`
-	ExtraBranches        int        `bson:"extraBranches,omitempty" json:"extraBranches"`
-	PaystackCustomerCode string     `bson:"paystackCustomerCode,omitempty" json:"-"`
-	PaystackAuthCode     string     `bson:"paystackAuthCode,omitempty" json:"-"`
-	PaystackCardBrand    string     `bson:"paystackCardBrand,omitempty" json:"paystackCardBrand,omitempty"`
-	PaystackCardLast4    string     `bson:"paystackCardLast4,omitempty" json:"paystackCardLast4,omitempty"`
+	BillingStatus    string     `bson:"billingStatus,omitempty" json:"billingStatus,omitempty"`
+	BillingInterval  string     `bson:"billingInterval,omitempty" json:"billingInterval,omitempty"`
+	TrialEndsAt      *time.Time `bson:"trialEndsAt,omitempty" json:"trialEndsAt,omitempty"`
+	CurrentPeriodEnd *time.Time `bson:"currentPeriodEnd,omitempty" json:"currentPeriodEnd,omitempty"`
+	ExtraBranches    int        `bson:"extraBranches,omitempty" json:"extraBranches"`
+
+	// Online is the public ordering page: pickup and delivery.
+	Online               OnlineOrdering `bson:"online" json:"online"`
+	PaystackCustomerCode string         `bson:"paystackCustomerCode,omitempty" json:"-"`
+	PaystackAuthCode     string         `bson:"paystackAuthCode,omitempty" json:"-"`
+	PaystackCardBrand    string         `bson:"paystackCardBrand,omitempty" json:"paystackCardBrand,omitempty"`
+	PaystackCardLast4    string         `bson:"paystackCardLast4,omitempty" json:"paystackCardLast4,omitempty"`
 }
 
 // Socials holds full profile links, normalised from handles or URLs.
@@ -207,12 +210,18 @@ type Branch struct {
 	Hours           []DayHours         `bson:"hours,omitempty" json:"hours,omitempty"`
 	Paused          bool               `bson:"paused,omitempty" json:"paused,omitempty"`
 	IsPrimary       bool               `bson:"isPrimary,omitempty" json:"isPrimary,omitempty"`
-	CreatedAt       time.Time          `bson:"createdAt" json:"createdAt"`
+	// Location is the branch on the map: deliveries go to the nearest branch.
+	Location  *GeoPoint      `bson:"location,omitempty" json:"location,omitempty"`
+	Delivery  BranchDelivery `bson:"delivery" json:"delivery"`
+	CreatedAt time.Time      `bson:"createdAt" json:"createdAt"`
 }
 
 func (b *Branch) Normalize() {
 	if b.Hours == nil {
 		b.Hours = []DayHours{}
+	}
+	if b.Delivery.Bands == nil {
+		b.Delivery.Bands = []FeeBand{}
 	}
 }
 
@@ -382,13 +391,19 @@ type Split struct {
 }
 
 type Order struct {
-	ID                primitive.ObjectID `bson:"_id" json:"id"`
-	RestaurantID      primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
-	BranchID          primitive.ObjectID `bson:"branchId" json:"branchId"`
-	TableID           primitive.ObjectID `bson:"tableId,omitempty" json:"tableId,omitempty"`
-	TableLabel        string             `bson:"tableLabel" json:"tableLabel"`
-	MergedFromTables  []string           `bson:"mergedFromTables,omitempty" json:"mergedFromTables,omitempty"`
-	Channel           string             `bson:"channel,omitempty" json:"channel,omitempty"`
+	ID               primitive.ObjectID `bson:"_id" json:"id"`
+	RestaurantID     primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	BranchID         primitive.ObjectID `bson:"branchId" json:"branchId"`
+	TableID          primitive.ObjectID `bson:"tableId,omitempty" json:"tableId,omitempty"`
+	TableLabel       string             `bson:"tableLabel" json:"tableLabel"`
+	MergedFromTables []string           `bson:"mergedFromTables,omitempty" json:"mergedFromTables,omitempty"`
+	Channel          string             `bson:"channel,omitempty" json:"channel,omitempty"`
+	// Type is dine_in (or empty, for older orders), pickup or delivery.
+	Type       string      `bson:"type,omitempty" json:"type,omitempty"`
+	Fulfilment *Fulfilment `bson:"fulfilment,omitempty" json:"fulfilment,omitempty"`
+	// AccessHash is the SHA-256 of the key that lets an online customer track the order.
+	AccessHash        string             `bson:"accessHash,omitempty" json:"-"`
+	RefundedAmount    int64              `bson:"refundedAmount,omitempty" json:"refundedAmount,omitempty"`
 	Number            string             `bson:"number" json:"number"`
 	GuestProfileID    primitive.ObjectID `bson:"guestProfileId,omitempty" json:"guestProfileId,omitempty"`
 	GuestName         string             `bson:"guestName" json:"guestName"`
@@ -479,6 +494,9 @@ type Receipt struct {
 	ServiceBps       int                `bson:"serviceBps" json:"serviceBps"`
 	Tax              int64              `bson:"tax" json:"tax"`
 	TaxLabel         string             `bson:"taxLabel" json:"taxLabel"`
+	DeliveryFee      int64              `bson:"deliveryFee,omitempty" json:"deliveryFee,omitempty"`
+	OrderType        string             `bson:"orderType,omitempty" json:"orderType,omitempty"`
+	RefundedAmount   int64              `bson:"refundedAmount,omitempty" json:"refundedAmount,omitempty"`
 	Tip              int64              `bson:"tip" json:"tip"`
 	Total            int64              `bson:"total" json:"total"`
 	PaymentMethod    string             `bson:"paymentMethod" json:"paymentMethod"`
@@ -732,6 +750,7 @@ func (r *Restaurant) Normalize() {
 	if !ValidPlan(r.Plan) {
 		r.Plan = PlanStarter
 	}
+
 	r.OnlineFeeBps = PlanSpecFor(r.Plan).OnlineFeeBps
 	if r.BillingInterval == "" {
 		r.BillingInterval = IntervalMonthly

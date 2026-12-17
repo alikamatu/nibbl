@@ -61,6 +61,9 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt, logo []byte) ([]
 	if rec.Tip > 0 {
 		height += 7
 	}
+	if rec.DeliveryFee > 0 {
+		height += 7
+	}
 	if rec.CouponCode != "" {
 		height += 42
 	}
@@ -140,6 +143,9 @@ func RenderReceipt(fontDir, brandDir string, rec model.Receipt, logo []byte) ([]
 		taxLabel = "Tax"
 	}
 	y = pair(doc, y, "Mono", 9, midnightR, midnightG, midnightB, taxLabel, money.Format(rec.Tax, rec.Currency))
+	if rec.DeliveryFee > 0 {
+		y = pair(doc, y, "Mono", 9, midnightR, midnightG, midnightB, "Delivery", money.Format(rec.DeliveryFee, rec.Currency))
+	}
 	if rec.Tip > 0 {
 		y = pair(doc, y, "Mono", 9, midnightR, midnightG, midnightB, "Tip", money.Format(rec.Tip, rec.Currency))
 	}

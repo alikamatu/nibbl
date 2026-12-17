@@ -100,6 +100,7 @@ var roleBlurbs = map[string]string{
 	"manager": "You'll run the floor: orders, tables, menu, coupons and guest feedback.",
 	"waiter":  "You'll see new orders and table calls as they come in, and settle bills.",
 	"kitchen": "You'll see orders the moment guests place them and mark them ready.",
+	"rider":   "You'll see the deliveries assigned to you, with the address and the customer's number.",
 }
 
 // VerifyEmail asks someone to confirm their address after signing up or changing it.

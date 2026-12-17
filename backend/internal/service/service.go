@@ -12,6 +12,7 @@ import (
 
 	"github.com/nibbl-menu/nibbl/internal/cache"
 	"github.com/nibbl-menu/nibbl/internal/config"
+	"github.com/nibbl-menu/nibbl/internal/geo"
 	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/pay"
@@ -65,8 +66,10 @@ type Service struct {
 	Pay    *pay.Client
 	Sender messaging.Provider
 	Mailer messaging.Mailer
-	Cfg    config.Config
-	Now    func() time.Time
+	// Geo searches addresses for delivery; nil turns address search off.
+	Geo geo.Searcher
+	Cfg config.Config
+	Now func() time.Time
 }
 
 func (s *Service) now() time.Time {

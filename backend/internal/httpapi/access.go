@@ -65,6 +65,21 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"POST", "/api/orders/{id}/open-tab", need(rbac.OrdersServe, rbac.OrdersPayment), s.releaseOrderOpenTab},
 		{"POST", "/api/orders/{id}/send-receipt", need(rbac.ReceiptsSend, rbac.OrdersPayment), s.sendOrderReceiptPhone},
 		{"POST", "/api/orders/{id}/cancel", need(rbac.OrdersCancel), s.cancelOrder},
+		{"POST", "/api/orders/{id}/refund", need(rbac.OrdersRefund), s.refundOrder},
+		{"GET", "/api/orders/{id}/refunds", need(rbac.OrdersView), s.orderRefunds},
+
+		{"GET", "/api/online", need(rbac.OnlineView), s.onlineSettings},
+		{"PUT", "/api/online", need(rbac.OnlineUpdate), s.saveOnlineSettings},
+		{"PUT", "/api/online/pause", need(rbac.OnlinePause), s.pauseOnline},
+		{"PUT", "/api/online/branches/{id}", need(rbac.OnlineUpdate), s.saveBranchDelivery},
+		{"GET", "/api/geo/search", need(rbac.OnlineUpdate, rbac.BranchesUpdate), s.staffPlaces},
+		{"GET", "/api/geo/reverse", need(rbac.OnlineUpdate, rbac.BranchesUpdate), s.staffReverse},
+
+		{"GET", "/api/deliveries", need(rbac.DeliveriesView), s.listDeliveries},
+		{"GET", "/api/riders", need(rbac.DeliveriesDispatch), s.listRiders},
+		{"POST", "/api/orders/{id}/assign", need(rbac.DeliveriesDispatch), s.assignRider},
+		{"POST", "/api/orders/{id}/pickup", need(rbac.DeliveriesDeliver), s.pickUpDelivery},
+		{"POST", "/api/orders/{id}/delivered", need(rbac.DeliveriesDeliver), s.completeDelivery},
 		{"PUT", "/api/kitchen/settings", need(rbac.SettingsUpdate, rbac.OrdersPrepare), s.updateKitchenSettings},
 
 		{"GET", "/api/floor", need(rbac.OrdersView, rbac.TablesView), s.floorSnapshot},

@@ -42,6 +42,8 @@ type Receipt = {
   tax: number;
   taxLabel: string;
   tip?: number;
+  deliveryFee?: number;
+  refundedAmount?: number;
   total: number;
   paymentMethod: string;
   currency?: string;
@@ -141,10 +143,15 @@ export default function ReceiptPage() {
         {rec.discount > 0 && (
           <Line k={rec.couponLabel || "Coupon"} v={`−${money(rec.discount, ccy)}`} blue />
         )}
-        <Line
-          k={`Service charge ${Math.round((rec.serviceBps || 0) / 100)}%`}
-          v={money(rec.serviceCharge, ccy)}
-        />
+        {rec.serviceCharge > 0 || !rec.deliveryFee ? (
+          <Line
+            k={`Service charge ${Math.round((rec.serviceBps || 0) / 100)}%`}
+            v={money(rec.serviceCharge, ccy)}
+          />
+        ) : null}
+        {rec.deliveryFee && rec.deliveryFee > 0 ? (
+          <Line k="Delivery" v={money(rec.deliveryFee, ccy)} />
+        ) : null}
         <Line k={rec.taxLabel || "Tax"} v={money(rec.tax, ccy)} />
         {rec.tip && rec.tip > 0 ? <Line k="Tip" v={money(rec.tip, ccy)} /> : null}
         <div className="mt-3 flex justify-between gap-3 border-t-2 border-midnight pt-3 font-heading text-2xl font-bold">
@@ -152,6 +159,13 @@ export default function ReceiptPage() {
           <span className="money">{money(rec.total, ccy)}</span>
         </div>
         <p className="mt-1 text-sm text-slate">{pay}</p>
+        {rec.refundedAmount && rec.refundedAmount > 0 ? (
+          <p className="mt-1 text-sm font-semibold text-alert">
+            {rec.refundedAmount >= rec.total
+              ? "Refunded in full"
+              : `${money(rec.refundedAmount, ccy)} refunded`}
+          </p>
+        ) : null}
         {rec.couponCode && (
           <div className="mt-6 rounded-[20px] bg-lime p-5 text-midnight">
             <div>

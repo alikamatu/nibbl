@@ -233,3 +233,36 @@ export const IconVolumeOff = make(
 );
 
 export const IconUndo = make(["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"], "IconUndo");
+
+export const IconPin = make(
+  [
+    "M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z",
+    "M12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z",
+  ],
+  "IconPin"
+);
+
+export const IconCrosshair = make(
+  [
+    "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z",
+    "M12 2v3",
+    "M12 19v3",
+    "M2 12h3",
+    "M19 12h3",
+    "M12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z",
+  ],
+  "IconCrosshair"
+);
+
+export const IconBike = make(
+  [
+    "M5.5 18a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+    "M18.5 18a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+    "M5.5 15 9 8h5l3 7",
+    "M9 8l2.5 7h7",
+    "M14 5h2.5l1.5 3",
+  ],
+  "IconBike"
+);
+
+export const IconBag = make(["M5 8h14l-1 12H6L5 8Z", "M9 8V6a3 3 0 0 1 6 0v2"], "IconBag");

@@ -47,6 +47,10 @@ type Config struct {
 	WhatsAppVerifyToken   string
 	WhatsAppAppSecret     string
 	WhatsAppTemplateLang  string
+	// GeocoderURL is a Photon server for address search ("off" disables it).
+	GeocoderURL string
+	// GeoCountry limits address search to one country (ISO 3166 alpha-2).
+	GeoCountry            string
 	WhatsAppTplOTP        string
 	WhatsAppTplOrderReady string
 	WhatsAppTplWinback    string
@@ -121,6 +125,8 @@ func Load() Config {
 		WhatsAppVerifyToken:   strings.TrimSpace(env("WHATSAPP_VERIFY_TOKEN", "")),
 		WhatsAppAppSecret:     strings.TrimSpace(env("WHATSAPP_APP_SECRET", "")),
 		WhatsAppTemplateLang:  strings.TrimSpace(env("WHATSAPP_TEMPLATE_LANG", "en")),
+		GeocoderURL:           strings.TrimSpace(env("GEOCODER_URL", "https://photon.komoot.io")),
+		GeoCountry:            strings.ToUpper(strings.TrimSpace(env("GEO_COUNTRY", "GH"))),
 		WhatsAppTplOTP:        strings.TrimSpace(env("WHATSAPP_TPL_OTP", "nibbl_login_code")),
 		WhatsAppTplOrderReady: strings.TrimSpace(env("WHATSAPP_TPL_ORDER_READY", "nibbl_order_ready")),
 		WhatsAppTplWinback:    strings.TrimSpace(env("WHATSAPP_TPL_WINBACK", "nibbl_winback")),

@@ -686,3 +686,51 @@ func mockBanks(country, kind string) []Bank {
 		}
 	}
 }
+
+// RefundInput refunds all or part of a successful transaction.
+type RefundInput struct {
+	Reference string // the transaction's reference
+	Amount    int64  // minor units; 0 means the whole transaction
+	Currency  string
+	Note      string // shown to the customer
+}
+
+// RefundResult is Paystack's answer. Status is usually "pending" or
+// "processing"; refund.processed / refund.failed webhooks finish it.
+type RefundResult struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+// Refund starts a refund. In mock mode it succeeds at once.
+func (c *Client) Refund(ctx context.Context, in RefundInput) (RefundResult, error) {
+	if c.Mock() {
+		return RefundResult{Status: "processed"}, nil
+	}
+	body := map[string]any{"transaction": in.Reference}
+	if in.Amount > 0 {
+		body["amount"] = in.Amount
+	}
+	if in.Currency != "" {
+		body["currency"] = in.Currency
+	}
+	if in.Note != "" {
+		body["customer_note"] = in.Note
+		body["merchant_note"] = in.Note
+	}
+	var out struct {
+		Status  bool         `json:"status"`
+		Message string       `json:"message"`
+		Data    RefundResult `json:"data"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/refund", body, &out); err != nil {
+		return RefundResult{}, err
+	}
+	if !out.Status {
+		return RefundResult{}, fmt.Errorf("%s", firstNonEmpty(out.Message, "refund refused"))
+	}
+	if out.Data.Status == "" {
+		out.Data.Status = "pending"
+	}
+	return out.Data, nil
+}

@@ -86,17 +86,23 @@ func (s *Service) menuCatalog(ctx context.Context, restID primitive.ObjectID) ([
 	return cats, items, nil
 }
 
-func (s *Service) Menu(ctx context.Context, token string, guest *model.GuestProfile) (MenuPayload, error) {
-	tc, err := s.TableByToken(ctx, token)
+// visibleMenuResult is the menu a guest can order from right now.
+type visibleMenuResult struct {
+	all   []model.Item // every active item, for repricing older orders
+	cats  []model.Category
+	items []model.Item
+	eval  MenuScheduleEval
+}
+
+// visibleMenu applies menu schedules, sold-out and stock rules. Shared by the
+// table menu and the online ordering page.
+func (s *Service) visibleMenu(ctx context.Context, rest *model.Restaurant) (visibleMenuResult, error) {
+	s.MaybeResetDailyStock(ctx, rest)
+	allCats, allItems, err := s.menuCatalog(ctx, rest.ID)
 	if err != nil {
-		return MenuPayload{}, err
+		return visibleMenuResult{}, err
 	}
-	s.MaybeResetDailyStock(ctx, &tc.Restaurant)
-	allCats, allItems, err := s.menuCatalog(ctx, tc.Restaurant.ID)
-	if err != nil {
-		return MenuPayload{}, err
-	}
-	eval := EvaluateMenuSchedules(tc.Restaurant, s.now())
+	eval := EvaluateMenuSchedules(*rest, s.now())
 	catByID := make(map[primitive.ObjectID]*model.Category, len(allCats))
 	for i := range allCats {
 		allCats[i].Normalize()
@@ -110,7 +116,7 @@ func (s *Service) Menu(ctx context.Context, token string, guest *model.GuestProf
 		if !ItemVisibleAt(it, cat, eval.ActiveIDs) {
 			continue
 		}
-		if !tc.Restaurant.ShowSoldOut && (it.SoldOut || (it.TrackStock && it.StockRemaining <= 0)) {
+		if !rest.ShowSoldOut && (it.SoldOut || (it.TrackStock && it.StockRemaining <= 0)) {
 			continue
 		}
 		items = append(items, it)
@@ -118,14 +124,24 @@ func (s *Service) Menu(ctx context.Context, token string, guest *model.GuestProf
 	}
 	cats := make([]model.Category, 0, len(allCats))
 	for _, c := range allCats {
-		if !CategoryVisibleAt(c, eval.ActiveIDs) {
-			continue
-		}
-		if !catHasVisibleItem[c.ID] {
+		if !CategoryVisibleAt(c, eval.ActiveIDs) || !catHasVisibleItem[c.ID] {
 			continue
 		}
 		cats = append(cats, c)
 	}
+	return visibleMenuResult{all: allItems, cats: cats, items: items, eval: eval}, nil
+}
+
+func (s *Service) Menu(ctx context.Context, token string, guest *model.GuestProfile) (MenuPayload, error) {
+	tc, err := s.TableByToken(ctx, token)
+	if err != nil {
+		return MenuPayload{}, err
+	}
+	vm, err := s.visibleMenu(ctx, &tc.Restaurant)
+	if err != nil {
+		return MenuPayload{}, err
+	}
+	allItems, cats, items, eval := vm.all, vm.cats, vm.items, vm.eval
 	cart, err := s.cartFor(ctx, tc)
 	if err != nil {
 		return MenuPayload{}, err

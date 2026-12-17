@@ -45,6 +45,14 @@ export type Order = {
   id: string;
   number: string;
   tableLabel: string;
+  /** dine_in (or missing), pickup or delivery. */
+  type?: string;
+  fulfilment?: {
+    readyBy?: string;
+    scheduledFor?: string;
+    address?: string;
+    riderName?: string;
+  };
   guestName?: string;
   guestPhone?: string;
   status: string;
@@ -90,12 +98,30 @@ export const payName = (s: string) =>
 export function nextStep(o: Order, can: (perm: string) => boolean): Col | null {
   if (o.status === "new" && can("orders.prepare")) return "preparing";
   if (o.status === "preparing" && can("orders.prepare")) return "ready";
-  if (o.status === "ready" && can("orders.serve")) return "served";
+  // Deliveries are finished by the rider, from Deliveries.
+  if (o.status === "ready" && o.type !== "delivery" && can("orders.serve")) return "served";
   return null;
 }
 
-export const stepLabel = (c: Col) =>
-  c === "preparing" ? "Start" : c === "ready" ? "Ready" : "Served";
+export const stepLabel = (c: Col, o?: Order) =>
+  c === "preparing"
+    ? "Start"
+    : c === "ready"
+      ? "Ready"
+      : o?.type === "pickup"
+        ? "Collected"
+        : "Served";
+
+/** Which board column an order sits in: on-its-way deliveries stay in Ready. */
+export const colOf = (o: Order): Col | null =>
+  o.status === "out_for_delivery"
+    ? "ready"
+    : (COLS as readonly string[]).includes(o.status)
+      ? (o.status as Col)
+      : null;
+
+const clock = (iso?: string) =>
+  iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
 
 export function elapsedWait(createdAt: string, nowMs: number) {
   const ts = Date.parse(createdAt);
@@ -159,7 +185,7 @@ function Actions({
           onClick={() => move(o, next)}
           className="min-w-[82px] flex-1 !px-3 !text-[13px]"
         >
-          {stepLabel(next)}
+          {stepLabel(next, o)}
         </Button>
       ) : null}
       {canPay && onMoMoPrompt ? (
@@ -457,6 +483,23 @@ export function OrderCard(props: OrderCardProps) {
             {o.number ? <span className="truncate font-mono">{o.number}</span> : null}
             <span className="whitespace-nowrap">{when(o.createdAt)}</span>
           </div>
+          {o.type === "pickup" || o.type === "delivery" ? (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {o.guestName ? (
+                <span className="truncate text-[12px] font-semibold">{o.guestName}</span>
+              ) : null}
+              {o.fulfilment?.scheduledFor ? (
+                <Badge tone="blue">For {clock(o.fulfilment.scheduledFor)}</Badge>
+              ) : null}
+              {o.status === "out_for_delivery" ? (
+                <Badge tone="lime">
+                  On its way{o.fulfilment?.riderName ? ` · ${o.fulfilment.riderName}` : ""}
+                </Badge>
+              ) : o.type === "delivery" && o.status === "ready" ? (
+                <Badge tone="amber">Waiting for rider</Badge>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <span className="money whitespace-nowrap text-[13.5px] font-semibold text-midnight">

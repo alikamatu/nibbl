@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	r.Post("/api/unsubscribe/{token}", s.unsub)
 	r.Get("/api/unsubscribe/{token}", s.unsub)
 
+	s.mountStorefront(r)
 	r.Route("/api/t/{token}", func(r chi.Router) {
 		// Guests share restaurant Wi-Fi, so per-IP limits are generous; the
 		// tighter limits on codes live in the service, per number and per table.

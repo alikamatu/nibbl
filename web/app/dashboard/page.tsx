@@ -8,6 +8,7 @@ import {
   DishPhotoLightbox,
   OrderCard,
   OrderListRow,
+  colOf,
   type Col,
   type LightboxPhoto,
   type Order,
@@ -400,7 +401,8 @@ export default function OrdersPage() {
   const byCol = useMemo(() => {
     const grouped: Record<Col, Order[]> = { new: [], preparing: [], ready: [], served: [] };
     for (const o of orders || []) {
-      if (o.status in grouped) grouped[o.status as Col].push(o);
+      const col = colOf(o);
+      if (col) grouped[col].push(o);
     }
     return grouped;
   }, [orders]);

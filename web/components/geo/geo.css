@@ -1,0 +1,59 @@
+/* Address search and the branch pin editor. */
+.geo-search {
+  position: relative;
+}
+.geo-pop {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgba(11, 31, 51, 0.06),
+    var(--ui-shadow-3);
+  animation: u-pop-in 0.24s var(--ui-ease);
+}
+
+.geo-map-wrap {
+  min-width: 0;
+}
+.geo-map {
+  height: 280px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--ui-fill, #eef2f6);
+  /* Keep the map below sheets and toasts. */
+  z-index: 0;
+  isolation: isolate;
+}
+@media (min-width: 640px) {
+  .geo-map {
+    height: 340px;
+  }
+}
+.geo-pin {
+  background: none;
+  border: 0;
+}
+.geo-pin-dot {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: #2e5bff;
+  border: 3px solid #fff;
+  box-shadow: 0 6px 14px rgba(11, 31, 51, 0.35);
+}
+.geo-pin-dot::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: #fff;
+}
