@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,8 @@ type Email struct {
 	Kind string
 	// Headers are extra email headers.
 	Headers map[string]string
+	// Attachments are files sent with the email (Resend allows up to 40 MB in all).
+	Attachments []Attachment
 }
 
 // Email renders m as a ready-to-send email to one address.
@@ -40,7 +43,7 @@ func (m Message) Email(b Brand, to, idempotencyKey string) Email {
 	}
 	return Email{
 		To: to, Subject: m.Subject, HTML: htmlBody, Text: text, ReplyTo: m.ReplyTo,
-		IdempotencyKey: idempotencyKey, Kind: m.Kind,
+		IdempotencyKey: idempotencyKey, Kind: m.Kind, Attachments: m.Attachments,
 		// A unique ID stops Gmail from folding similar emails into one thread,
 		// so each security notice is seen on its own.
 		Headers: headers,
@@ -104,6 +107,13 @@ func (r *Resend) SendEmail(ctx context.Context, e Email) (string, error) {
 	}
 	if e.Kind != "" {
 		body["tags"] = []map[string]string{{"name": "category", "value": e.Kind}}
+	}
+	if len(e.Attachments) > 0 {
+		files := make([]map[string]string, 0, len(e.Attachments))
+		for _, a := range e.Attachments {
+			files = append(files, map[string]string{"filename": a.Filename, "content": base64.StdEncoding.EncodeToString(a.Content)})
+		}
+		body["attachments"] = files
 	}
 	var out struct {
 		ID string `json:"id"`

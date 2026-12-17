@@ -44,21 +44,23 @@ type BranchMetric struct {
 }
 
 type OverviewSales struct {
-	GrossSales        int64   `json:"grossSales"`
-	NetSales          int64   `json:"netSales"`
-	Discounts         int64   `json:"discounts"`
-	ServiceCharge     int64   `json:"serviceCharge"`
-	Tax               int64   `json:"tax"`
-	Tips              int64   `json:"tips"`
-	PaidOrders        int     `json:"paidOrders"`
-	UnpaidOrders      int     `json:"unpaidOrders"`
-	UnpaidBalance     int64   `json:"unpaidBalance"`
-	CancelledOrders   int     `json:"cancelledOrders"`
-	AverageOrderValue float64 `json:"averageOrderValue"`
-	PrevGrossSales    int64   `json:"prevGrossSales"`
-	PrevPaidOrders    int     `json:"prevPaidOrders"`
-	SalesDeltaPct     float64 `json:"salesDeltaPct"`
-	OrdersDeltaPct    float64 `json:"ordersDeltaPct"`
+	GrossSales int64 `json:"grossSales"`
+	NetSales   int64 `json:"netSales"`
+	// Refunds given in the period, counted when refunded.
+	Refunds           RefundTotals `json:"refunds"`
+	Discounts         int64        `json:"discounts"`
+	ServiceCharge     int64        `json:"serviceCharge"`
+	Tax               int64        `json:"tax"`
+	Tips              int64        `json:"tips"`
+	PaidOrders        int          `json:"paidOrders"`
+	UnpaidOrders      int          `json:"unpaidOrders"`
+	UnpaidBalance     int64        `json:"unpaidBalance"`
+	CancelledOrders   int          `json:"cancelledOrders"`
+	AverageOrderValue float64      `json:"averageOrderValue"`
+	PrevGrossSales    int64        `json:"prevGrossSales"`
+	PrevPaidOrders    int          `json:"prevPaidOrders"`
+	SalesDeltaPct     float64      `json:"salesDeltaPct"`
+	OrdersDeltaPct    float64      `json:"ordersDeltaPct"`
 }
 
 type OverviewPulse struct {
@@ -116,6 +118,8 @@ func normalizeOrderChannel(raw string) (string, string) {
 		return "walk_in", "Walk-in"
 	case "phone":
 		return "phone", "Phone order"
+	case "online":
+		return "online", "Online ordering"
 	default:
 		return "qr", "QR Table"
 	}
@@ -396,6 +400,7 @@ func (s *Service) BusinessOverview(ctx context.Context, actor Actor, from, to ti
 			}
 		}
 	}
+	sales.Refunds, _ = s.refundsIn(ctx, actor.RestaurantID, effectiveBranch, from, to)
 	if sales.PaidOrders > 0 {
 		sales.AverageOrderValue = float64(sales.GrossSales) / float64(sales.PaidOrders)
 	}

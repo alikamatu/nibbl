@@ -132,6 +132,14 @@ type Message struct {
 	Reason         string // why the person got this email
 	UnsubscribeURL string // optional one-click unsubscribe link for newsletters/campaigns
 	ReplyTo        string
+	// Attachments travel with the email, e.g. a monthly report PDF.
+	Attachments []Attachment
+}
+
+// Attachment is a file sent with an email.
+type Attachment struct {
+	Filename string
+	Content  []byte
 }
 
 // Block is one piece of an email body.

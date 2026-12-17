@@ -75,6 +75,11 @@ func (s *Server) staffRoutes() []staffRoute {
 		{"GET", "/api/geo/search", need(rbac.OnlineUpdate, rbac.BranchesUpdate), s.staffPlaces},
 		{"GET", "/api/geo/reverse", need(rbac.OnlineUpdate, rbac.BranchesUpdate), s.staffReverse},
 
+		{"GET", "/api/reports", need(rbac.AnalyticsView, rbac.ReceiptsStatements), s.reportMonths},
+		{"GET", "/api/reports/{month}", need(rbac.AnalyticsView, rbac.ReceiptsStatements), s.report},
+		{"GET", "/api/reports/{month}/pdf", need(rbac.AnalyticsView, rbac.ReceiptsStatements), s.reportPDF},
+		{"POST", "/api/reports/{month}/email", need(rbac.AnalyticsView, rbac.ReceiptsStatements), s.emailReport},
+
 		{"GET", "/api/deliveries", need(rbac.DeliveriesView), s.listDeliveries},
 		{"GET", "/api/riders", need(rbac.DeliveriesDispatch), s.listRiders},
 		{"POST", "/api/orders/{id}/assign", need(rbac.DeliveriesDispatch), s.assignRider},

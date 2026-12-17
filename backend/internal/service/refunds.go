@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"github.com/nibbl-menu/nibbl/internal/money"
@@ -12,6 +13,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/rbac"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -190,7 +192,7 @@ func (s *Service) issueRefund(ctx context.Context, rest model.Restaurant, order 
 func (s *Service) refundPayment(ctx context.Context, rest model.Restaurant, order model.Order, paymentRef string, viaPaystack bool, amount int64, reason string, by primitive.ObjectID, byName string) (model.Refund, error) {
 	now := s.now()
 	r := model.Refund{
-		ID: primitive.NewObjectID(), RestaurantID: order.RestaurantID, OrderID: order.ID, OrderNumber: order.Number,
+		ID: primitive.NewObjectID(), RestaurantID: order.RestaurantID, BranchID: order.BranchID, OrderID: order.ID, OrderNumber: order.Number,
 		PaymentRef: paymentRef, Amount: amount, Reason: reason, Method: "manual", Status: model.RefundProcessed,
 		CreatedBy: by, CreatedByName: byName, CreatedAt: now, ProcessedAt: &now,
 	}
@@ -308,3 +310,34 @@ type refundEventData struct {
 }
 
 func refundEvent(event string) bool { return strings.HasPrefix(event, "refund.") }
+
+// RefundTotals is money given back in a period, counted when it was
+// refunded (not when the order was placed), so a period's figures don't
+// change later when an older order is refunded.
+type RefundTotals struct {
+	Amount int64 `json:"amount"`
+	Count  int   `json:"count"`
+}
+
+// refundsIn totals refunds issued in [from, to) that haven't failed.
+func (s *Service) refundsIn(ctx context.Context, restID, branchID primitive.ObjectID, from, to time.Time) (RefundTotals, error) {
+	match := bson.M{"restaurantId": restID, "status": bson.M{"$ne": model.RefundFailed}, "createdAt": bson.M{"$gte": from, "$lt": to}}
+	if !branchID.IsZero() {
+		match["branchId"] = branchID
+	}
+	cur, err := s.c("refunds").Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$match", Value: match}},
+		{{Key: "$group", Value: bson.M{"_id": nil, "amount": bson.M{"$sum": "$amount"}, "count": bson.M{"$sum": 1}}}},
+	})
+	if err != nil {
+		return RefundTotals{}, err
+	}
+	defer cur.Close(ctx)
+	var out RefundTotals
+	if cur.Next(ctx) {
+		if err := cur.Decode(&out); err != nil {
+			return RefundTotals{}, err
+		}
+	}
+	return out, cur.Err()
+}

@@ -61,6 +61,10 @@ func (s *Service) RunJobs(ctx context.Context) {
 	defer t.Stop()
 	stockTick := time.NewTicker(60 * time.Second)
 	defer stockTick.Stop()
+	// Monthly reports go out from 07:00 on the 1st in each restaurant's time
+	// zone; checking every 15 minutes is plenty and cheap.
+	reportTick := time.NewTicker(15 * time.Minute)
+	defer reportTick.Stop()
 	s.ProcessDueStockResets(ctx)
 	for {
 		select {
@@ -68,6 +72,8 @@ func (s *Service) RunJobs(ctx context.Context) {
 			return
 		case <-t.C:
 			_, _ = s.ProcessDueJobs(ctx, 25)
+		case <-reportTick.C:
+			s.RunMonthlyReports(ctx)
 		case <-stockTick.C:
 			s.ProcessDueStockResets(ctx)
 			s.ExpireUnpaidOnlineOrders(ctx)

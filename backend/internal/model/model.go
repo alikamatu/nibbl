@@ -158,11 +158,13 @@ type Restaurant struct {
 	ExtraBranches    int        `bson:"extraBranches,omitempty" json:"extraBranches"`
 
 	// Online is the public ordering page: pickup and delivery.
-	Online               OnlineOrdering `bson:"online" json:"online"`
-	PaystackCustomerCode string         `bson:"paystackCustomerCode,omitempty" json:"-"`
-	PaystackAuthCode     string         `bson:"paystackAuthCode,omitempty" json:"-"`
-	PaystackCardBrand    string         `bson:"paystackCardBrand,omitempty" json:"paystackCardBrand,omitempty"`
-	PaystackCardLast4    string         `bson:"paystackCardLast4,omitempty" json:"paystackCardLast4,omitempty"`
+	Online OnlineOrdering `bson:"online" json:"online"`
+	// ReportSentFor is the last month ("2026-11") whose report was sent.
+	ReportSentFor        string `bson:"reportSentFor,omitempty" json:"-"`
+	PaystackCustomerCode string `bson:"paystackCustomerCode,omitempty" json:"-"`
+	PaystackAuthCode     string `bson:"paystackAuthCode,omitempty" json:"-"`
+	PaystackCardBrand    string `bson:"paystackCardBrand,omitempty" json:"paystackCardBrand,omitempty"`
+	PaystackCardLast4    string `bson:"paystackCardLast4,omitempty" json:"paystackCardLast4,omitempty"`
 }
 
 // Socials holds full profile links, normalised from handles or URLs.

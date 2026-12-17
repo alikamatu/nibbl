@@ -42,6 +42,11 @@ func Samples(b Brand) []Message {
 		withVenue(b.GuestWinback(guest, "Jollof Corner", "winback.day7",
 			"Hi Ama, your 15% off coupon from Jollof Corner is still waiting for you. Come back and enjoy it on your next visit.",
 			"AMA-7K4Q", b.Link("/c/AMA-7K4Q"), unsub)),
+		b.MonthlyReport(owner, ReportSummary{
+			Restaurant: "Jollof Corner", Month: "November 2026", Net: "GH₵ 48215.50", Orders: 1432,
+			AverageOrder: "GH₵ 34.20", Refunds: "GH₵ 210.00", NetChange: 12.4, OrdersChange: -3.1, HadPrevious: true,
+			TopDish: "Jollof with grilled chicken", BusiestDay: "Saturday", Rating: "4.6 from 212 ratings",
+		}, b.Link("/dashboard/reports?month=2026-11")),
 		b.SupportReceived(owner, "4F2A9C", "Signing in or my account", "I can't find the reset email.\nIt's not in spam either.", sampleOrigin.At),
 		b.SupportNotice(owner, "4F2A9C", "Signing in or my account", "I can't find the reset email.", sampleOrigin.At, sampleOrigin),
 	}

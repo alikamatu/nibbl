@@ -128,6 +128,7 @@ func (o OnlineOrdering) PausedAt(now time.Time) bool {
 type Refund struct {
 	ID           primitive.ObjectID `bson:"_id" json:"id"`
 	RestaurantID primitive.ObjectID `bson:"restaurantId" json:"restaurantId"`
+	BranchID     primitive.ObjectID `bson:"branchId,omitempty" json:"branchId,omitempty"`
 	OrderID      primitive.ObjectID `bson:"orderId" json:"orderId"`
 	OrderNumber  string             `bson:"orderNumber" json:"orderNumber"`
 	// PaymentRef is the payment refunded; empty for money handed back in person.

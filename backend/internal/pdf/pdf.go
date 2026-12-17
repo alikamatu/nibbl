@@ -392,12 +392,13 @@ func RenderStatement(fontDir, name, from, to, currency string, rows []StatementR
 		doc.SetFont("MonoBold", "", 8)
 		doc.SetTextColor(midnightR, midnightG, midnightB)
 		doc.CellFormat(30, 7, "Receipt", "0", 0, "L", true, 0, "")
-		doc.CellFormat(26, 7, "When", "0", 0, "L", true, 0, "")
-		doc.CellFormat(20, 7, "Table", "0", 0, "L", true, 0, "")
-		doc.CellFormat(26, 7, "Method", "0", 0, "L", true, 0, "")
-		doc.CellFormat(24, 7, "Discount", "0", 0, "R", true, 0, "")
-		doc.CellFormat(24, 7, "Tip", "0", 0, "R", true, 0, "")
-		doc.CellFormat(30, 7, "Total", "0", 1, "R", true, 0, "")
+		doc.CellFormat(24, 7, "When", "0", 0, "L", true, 0, "")
+		doc.CellFormat(18, 7, "Table", "0", 0, "L", true, 0, "")
+		doc.CellFormat(22, 7, "Method", "0", 0, "L", true, 0, "")
+		doc.CellFormat(20, 7, "Discount", "0", 0, "R", true, 0, "")
+		doc.CellFormat(20, 7, "Tip", "0", 0, "R", true, 0, "")
+		doc.CellFormat(22, 7, "Refunded", "0", 0, "R", true, 0, "")
+		doc.CellFormat(26, 7, "Total", "0", 1, "R", true, 0, "")
 	}
 	header()
 	doc.SetFont("Mono", "", 8)
@@ -410,18 +411,27 @@ func RenderStatement(fontDir, name, from, to, currency string, rows []StatementR
 		doc.SetTextColor(midnightR, midnightG, midnightB)
 		doc.SetFont("Mono", "", 8)
 		doc.CellFormat(30, 6, row.Number, "0", 0, "L", false, 0, "")
-		doc.CellFormat(26, 6, row.When, "0", 0, "L", false, 0, "")
-		doc.CellFormat(20, 6, row.Table, "0", 0, "L", false, 0, "")
+		doc.CellFormat(24, 6, row.When, "0", 0, "L", false, 0, "")
+		doc.CellFormat(18, 6, trim(row.Table, 10), "0", 0, "L", false, 0, "")
 		doc.SetFont("Mono", "", 8)
-		doc.CellFormat(26, 6, row.Method, "0", 0, "L", false, 0, "")
+		doc.CellFormat(22, 6, trim(row.Method, 12), "0", 0, "L", false, 0, "")
 		doc.SetFont("Inter", "", 8)
-		doc.CellFormat(24, 6, money.Format(row.Discount, currency), "0", 0, "R", false, 0, "")
-		doc.CellFormat(24, 6, money.Format(row.Tip, currency), "0", 0, "R", false, 0, "")
-		doc.CellFormat(30, 6, money.Format(row.Total, currency), "0", 1, "R", false, 0, "")
+		doc.CellFormat(20, 6, money.Format(row.Discount, currency), "0", 0, "R", false, 0, "")
+		doc.CellFormat(20, 6, money.Format(row.Tip, currency), "0", 0, "R", false, 0, "")
+		refunded := ""
+		if row.Refunded > 0 {
+			refunded = "−" + money.Format(row.Refunded, currency)
+		}
+		doc.CellFormat(22, 6, refunded, "0", 0, "R", false, 0, "")
+		doc.CellFormat(26, 6, money.Format(row.Total, currency), "0", 1, "R", false, 0, "")
 	}
 	doc.Ln(3)
 	doc.SetFont("Jakarta", "", 12)
 	doc.CellFormat(0, 8, "Total  "+money.Format(totals.Total, currency), "", 1, "R", false, 0, "")
+	if totals.Refunded > 0 {
+		doc.SetFont("Inter", "", 10)
+		doc.CellFormat(0, 6, "Refunded  −"+money.Format(totals.Refunded, currency)+"   ·   After refunds  "+money.Format(totals.Total-totals.Refunded, currency), "", 1, "R", false, 0, "")
+	}
 	doc.SetFont("Inter", "", 9)
 	doc.SetTextColor(slateR, slateG, slateB)
 	doc.CellFormat(0, 5, fmt.Sprintf("%d receipts  ·  tips %s  ·  discounts %s", len(rows), money.Format(totals.Tip, currency), money.Format(totals.Discount, currency)), "", 1, "R", false, 0, "")
@@ -442,6 +452,7 @@ type StatementRow struct {
 	Method   string
 	Discount int64
 	Tip      int64
+	Refunded int64
 	Total    int64
 }
 

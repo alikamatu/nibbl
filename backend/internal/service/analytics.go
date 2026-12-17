@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nibbl-menu/nibbl/internal/model"
@@ -38,12 +39,15 @@ type TagStat struct {
 }
 
 type Analytics struct {
-	From                 time.Time       `json:"from"`
-	To                   time.Time       `json:"to"`
-	BranchID             string          `json:"branchId,omitempty"`
-	CanSeeAllBranches    bool            `json:"canSeeAllBranches"`
-	OrderCount           int             `json:"orderCount"`
+	From              time.Time `json:"from"`
+	To                time.Time `json:"to"`
+	BranchID          string    `json:"branchId,omitempty"`
+	CanSeeAllBranches bool      `json:"canSeeAllBranches"`
+	OrderCount        int       `json:"orderCount"`
+	// Revenue is takings after refunds: GrossRevenue minus Refunds.
 	Revenue              int64           `json:"revenue"`
+	GrossRevenue         int64           `json:"grossRevenue"`
+	Refunds              RefundTotals    `json:"refunds"`
 	PrevOrderCount       int             `json:"prevOrderCount"`
 	PrevRevenue          int64           `json:"prevRevenue"`
 	SalesDeltaPct        float64         `json:"salesDeltaPct"`
@@ -194,7 +198,12 @@ func (s *Service) AnalyticsReport(ctx context.Context, actor Actor, from, to tim
 			it.Revenue += ln.LineTotal
 		}
 	}
-	out.Revenue = revenue
+	// Refunds count in the period they were given, against takings.
+	out.GrossRevenue = revenue
+	out.Refunds, _ = s.refundsIn(ctx, actor.RestaurantID, effectiveBranch, from, to)
+	out.Revenue = revenue - out.Refunds.Amount
+	prevRefunds, _ := s.refundsIn(ctx, actor.RestaurantID, effectiveBranch, from.Add(-dur), from)
+	out.PrevRevenue -= prevRefunds.Amount
 	if out.OrderCount > 0 {
 		out.AverageOrderValue = float64(revenue) / float64(out.OrderCount)
 	}
@@ -344,7 +353,21 @@ type Statement struct {
 	Service  int64
 	Tax      int64
 	Tip      int64
+	Refunded int64
 	Total    int64
+}
+
+// csvCell quotes a value for CSV, and stops spreadsheets running a value
+// that starts like a formula (=, +, -, @) by prefixing an apostrophe.
+// Amounts on statements are never negative, so none is changed.
+func csvCell(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		v = "'" + v
+	}
+	if strings.ContainsAny(v, ",\"\n\r") {
+		v = `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
+	}
+	return v
 }
 
 func (s *Service) Statement(ctx context.Context, actor Actor, from, to time.Time) (Statement, []model.Receipt, error) {
@@ -384,8 +407,9 @@ func (s *Service) StatementForBranch(ctx context.Context, actor Actor, from, to 
 		recs = append(recs, r)
 		st.Rows = append(st.Rows, pdf.StatementRow{
 			Number: r.Number, When: r.CreatedAt.UTC().Format("02 Jan 15:04"),
-			Table: r.TableLabel, Method: r.PaymentMethod, Discount: r.Discount, Tip: r.Tip, Total: r.Total,
+			Table: r.TableLabel, Method: r.PaymentMethod, Discount: r.Discount, Tip: r.Tip, Refunded: r.RefundedAmount, Total: r.Total,
 		})
+		st.Refunded += r.RefundedAmount
 		st.Subtotal += r.Subtotal
 		st.Discount += r.Discount
 		st.Service += r.ServiceCharge
@@ -415,7 +439,7 @@ func (s *Service) StatementPDFForBranch(ctx context.Context, actor Actor, from, 
 	if err != nil {
 		return nil, err
 	}
-	return pdf.RenderStatement(s.Cfg.FontDir, rest.Name, from.UTC().Format("02 Jan 2006"), to.UTC().Format("02 Jan 2006"), rest.Currency, st.Rows, pdf.StatementRow{Discount: st.Discount, Tip: st.Tip, Total: st.Total})
+	return pdf.RenderStatement(s.Cfg.FontDir, rest.Name, from.UTC().Format("02 Jan 2006"), to.UTC().Format("02 Jan 2006"), rest.Currency, st.Rows, pdf.StatementRow{Discount: st.Discount, Tip: st.Tip, Refunded: st.Refunded, Total: st.Total})
 }
 
 func (s *Service) StatementCSV(ctx context.Context, actor Actor, from, to time.Time) (string, error) {
@@ -431,10 +455,10 @@ func (s *Service) StatementCSVForBranch(ctx context.Context, actor Actor, from, 
 	if err != nil {
 		return "", err
 	}
-	b := "receipt,when,table,method,discount,tip,total\n"
+	b := "receipt,when,table,method,discount,tip,refunded,total\n"
 	for _, row := range st.Rows {
-		b += row.Number + "," + row.When + "," + row.Table + "," + row.Method + "," + money.Format(row.Discount, rest.Currency) + "," + money.Format(row.Tip, rest.Currency) + "," + money.Format(row.Total, rest.Currency) + "\n"
+		b += csvCell(row.Number) + "," + csvCell(row.When) + "," + csvCell(row.Table) + "," + csvCell(row.Method) + "," + csvCell(money.Format(row.Discount, rest.Currency)) + "," + csvCell(money.Format(row.Tip, rest.Currency)) + "," + csvCell(money.Format(row.Refunded, rest.Currency)) + "," + csvCell(money.Format(row.Total, rest.Currency)) + "\n"
 	}
-	b += ",,,,," + money.Format(st.Tip, rest.Currency) + "," + money.Format(st.Total, rest.Currency) + "\n"
+	b += ",,,,," + csvCell(money.Format(st.Tip, rest.Currency)) + "," + csvCell(money.Format(st.Refunded, rest.Currency)) + "," + csvCell(money.Format(st.Total, rest.Currency)) + "\n"
 	return b, nil
 }

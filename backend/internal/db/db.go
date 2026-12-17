@@ -59,6 +59,10 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 			{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()},
 			{Keys: bson.D{{Key: "orderId", Value: 1}, {Key: "status", Value: 1}}},
 		}},
+		// One kept report per restaurant (or branch) per month.
+		{"reports", []mongo.IndexModel{
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "branchId", Value: 1}, {Key: "month", Value: -1}}, Options: uniq()},
+		}},
 		{"refunds", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "orderId", Value: 1}, {Key: "createdAt", Value: 1}}},
 			{Keys: bson.D{{Key: "paymentRef", Value: 1}, {Key: "status", Value: 1}}},

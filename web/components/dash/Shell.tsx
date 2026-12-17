@@ -70,6 +70,13 @@ const groups: { title: string; links: NavLink[] }[] = [
         anyPerms: ["analytics.view", "receipts.statements"],
         icon: IconChart,
       },
+      {
+        href: "/dashboard/reports",
+        label: "Monthly reports",
+        perm: null,
+        anyPerms: ["analytics.view", "receipts.statements"],
+        icon: IconReceipt,
+      },
       { href: "/dashboard", label: "Orders", perm: "orders.view", icon: IconOrders },
       { href: "/dashboard/floor", label: "Floor & POS", perm: "orders.view", icon: IconTables },
       { href: "/kitchen", label: "Kitchen Display", perm: "orders.view", icon: IconKitchen },
