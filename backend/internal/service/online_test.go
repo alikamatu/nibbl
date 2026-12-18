@@ -353,3 +353,90 @@ func TestPlaceSearchIsCachedAndShortQueriesSkipped(t *testing.T) {
 	_, err = s.PlacesForStore(ctx, w.rest.Slug, "Something else")
 	wantStatus(t, "search switched off", err, 503)
 }
+
+func TestLookupOnlineOrdersByPhone(t *testing.T) {
+	s, w, _ := onlineWorld(t, model.PlanGrowth)
+	ctx := context.Background()
+
+	_, err := s.LookupOnlineOrdersByPhone(ctx, w.rest.Slug, "123")
+	wantStatus(t, "short phone", err, 400)
+	_, err = s.LookupOnlineOrdersByPhone(ctx, "no-such-restaurant", "0241234567")
+	wantStatus(t, "missing restaurant", err, 404)
+
+	// Place a delivery order with a local Ghana format, plus an unrelated customer's order.
+	out, err := s.PlaceOnlineOrder(ctx, w.rest.Slug, CheckoutInput{
+		Type: "delivery", Location: &nearOsu,
+		Address: "12 Oxford St", Landmark: "Blue gate",
+		Name: "Ama Mensah", Phone: "024 123 4567", Email: "ama@example.com",
+		Notes: "Call at the gate", Lines: cartOf(w, 2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PlaceOnlineOrder(ctx, w.rest.Slug, CheckoutInput{
+		Type: "pickup", BranchID: w.branch.ID.Hex(),
+		Name: "Other Guest", Phone: "0559998888", Lines: cartOf(w, 1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Lookup works with local, +233, and bare 233 formats.
+	for _, q := range []string{"024 123 4567", "+233 24 123 4567", "233241234567"} {
+		list, err := s.LookupOnlineOrdersByPhone(ctx, w.rest.Slug, q)
+		if err != nil {
+			t.Fatalf("lookup %q: %v", q, err)
+		}
+		if len(list) != 1 || list[0].Order.ID != out.Order.ID {
+			t.Fatalf("lookup %q: expected 1 order %s, got %d", q, out.Order.ID.Hex(), len(list))
+		}
+		got := list[0]
+		if got.Key != "" || got.ReceiptRef != "" {
+			t.Fatalf("lookup must not expose key or receipt ref: %+v", got)
+		}
+		if got.Order.GuestName != "" || got.Order.GuestPhone != "" || !got.Order.GuestProfileID.IsZero() {
+			t.Fatalf("lookup must redact guest identity: %+v", got.Order)
+		}
+		if got.Order.Fulfilment == nil || got.Order.Fulfilment.Address != "" || got.Order.Fulfilment.Landmark != "" ||
+			got.Order.Fulfilment.Phone != "" || got.Order.Fulfilment.Email != "" || got.Order.Fulfilment.Notes != "" ||
+			got.Order.Fulfilment.Location != nil {
+			t.Fatalf("lookup must redact private fulfilment fields: %+v", got.Order.Fulfilment)
+		}
+		if got.Order.Fulfilment.ReadyBy.IsZero() || got.Branch.Name == "" || got.Branch.Location == nil {
+			t.Fatalf("lookup should keep safe tracking fields: %+v", got)
+		}
+	}
+
+	// Unknown phone returns an empty list, not an error.
+	none, err := s.LookupOnlineOrdersByPhone(ctx, w.rest.Slug, "0200000000")
+	if err != nil || len(none) != 0 {
+		t.Fatalf("unknown phone: %+v %v", none, err)
+	}
+
+	// Rider name appears only while out for delivery.
+	ps, _ := s.PayOnlineOrder(ctx, w.rest.Slug, out.Order.ID, out.Key, "card", "")
+	if _, _, err := s.ConfirmReference(ctx, ps.Reference, "card"); err != nil {
+		t.Fatal(err)
+	}
+	riderSt, rider := w.member(t, rbac.KeyRider, primitive.NilObjectID, primitive.NilObjectID)
+	_, chef := w.member(t, rbac.KeyKitchen, primitive.NilObjectID, primitive.NilObjectID)
+	_, mgr := w.member(t, rbac.KeyManager, primitive.NilObjectID, primitive.NilObjectID)
+	if _, err := s.AssignRider(ctx, mgr, out.Order.ID, riderSt.ID.Hex()); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range []string{model.OrderPreparing, model.OrderReady} {
+		if _, err := s.SetOrderStatus(ctx, chef, out.Order.ID, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beforeOut, err := s.LookupOnlineOrdersByPhone(ctx, w.rest.Slug, "0241234567")
+	if err != nil || beforeOut[0].Order.Fulfilment.RiderName != "" {
+		t.Fatalf("rider name should stay hidden before pickup: %+v %v", beforeOut, err)
+	}
+	if _, err := s.PickUpDelivery(ctx, rider, out.Order.ID); err != nil {
+		t.Fatal(err)
+	}
+	onWay, err := s.LookupOnlineOrdersByPhone(ctx, w.rest.Slug, "+233241234567")
+	if err != nil || onWay[0].Order.Status != model.OrderOutForDelivery || onWay[0].Order.Fulfilment.RiderName == "" {
+		t.Fatalf("rider name should appear while out for delivery: %+v %v", onWay, err)
+	}
+}

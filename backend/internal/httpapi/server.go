@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -40,7 +39,7 @@ const keyClaims ctxKey = 1
 
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, withClient)
+	r.Use(middleware.RequestID, middleware.RealIP, requestLog, securityHeaders, withClient)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: allowedOrigins(s.Cfg.CORSOrigin),
 		AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -53,17 +52,23 @@ func (s *Server) Handler() http.Handler {
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 405, map[string]string{"error": "That action isn't allowed here."})
 	})
+	// /health: the process is up. /ready: it can reach the database.
+	// Provider details are shown outside production only.
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
-		mode := "mock"
-		if s.Svc != nil && s.Svc.Pay != nil {
-			mode = s.Svc.Pay.EffectiveMode()
-		}
-		resp := map[string]any{"status": "ok", "paystack": mode}
-		if s.Svc != nil {
-			resp["messaging"] = s.Svc.MessagingProviders()
+		resp := map[string]any{"status": "ok"}
+		if !s.Cfg.Production() {
+			mode := "mock"
+			if s.Svc != nil && s.Svc.Pay != nil {
+				mode = s.Svc.Pay.EffectiveMode()
+			}
+			resp["paystack"] = mode
+			if s.Svc != nil {
+				resp["messaging"] = s.Svc.MessagingProviders()
+			}
 		}
 		writeJSON(w, 200, resp)
 	})
+	r.Get("/ready", s.ready)
 	r.Get("/api/ws", s.ws)
 	r.Post("/api/webhooks/resend", s.resendWebhook)
 	r.Post("/api/webhooks/arkesel", s.arkeselWebhook)
@@ -2203,7 +2208,7 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeJSON(w, 404, map[string]string{"error": "We couldn't find that."})
 		return
 	}
-	log.Printf("api: %v", err)
+	reportError(w, err)
 	writeJSON(w, 500, map[string]string{"error": "That didn't go through. Please try again."})
 }
 

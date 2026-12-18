@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/nibbl-menu/nibbl/internal/geo"
 	"github.com/nibbl-menu/nibbl/internal/httpapi"
 	"github.com/nibbl-menu/nibbl/internal/messaging"
+	"github.com/nibbl-menu/nibbl/internal/observe"
 	"github.com/nibbl-menu/nibbl/internal/pay"
 	"github.com/nibbl-menu/nibbl/internal/realtime"
 	"github.com/nibbl-menu/nibbl/internal/service"
@@ -22,25 +25,36 @@ import (
 )
 
 func main() {
+	// "api healthcheck" lets a container check itself without curl.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
 	cfg := config.Load()
+	if err := observe.Setup(cfg.AppEnv, cfg.SentryDSN, cfg.Release); err != nil {
+		fatal("observe", err)
+	}
+	defer observe.Flush(2 * time.Second)
 	if err := cfg.Validate(); err != nil {
-		log.Fatal(err)
+		fatal("refusing to start", err)
+	}
+	for _, w := range cfg.Warnings() {
+		slog.Warn("config: " + w)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	client, err := db.Connect(ctx, cfg.MongoURI)
 	if err != nil {
-		log.Fatalf("mongo: %v", err)
+		fatal("mongo", err)
 	}
 	defer client.Disconnect(context.Background())
 	database := client.Database(cfg.MongoDB)
 	if err := db.EnsureIndexes(ctx, database); err != nil {
-		log.Fatalf("indexes: %v", err)
+		fatal("indexes", err)
 	}
 	store, err := storage.New(cfg)
 	if err != nil {
-		log.Fatalf("storage: %v", err)
+		fatal("storage", err)
 	}
 	if store.Driver() == "s3" {
 		log.Printf("storage: s3 (bucket=%s, public=%t)", cfg.S3Bucket, cfg.S3PublicBase != "")
@@ -49,7 +63,7 @@ func main() {
 	}
 	cacheStore, err := cache.New(ctx, cfg.RedisURL, cfg.RedisPrefix)
 	if err != nil {
-		log.Fatalf("cache: %v", err)
+		fatal("cache", err)
 	}
 	defer cacheStore.Close()
 	if cacheStore.Driver() == "redis" {
@@ -78,24 +92,37 @@ func main() {
 	// Older receipts get link tokens and restaurants get receipt prefixes.
 	// Only records missing them are touched, so this is quick after the first run.
 	if err := svc.BackfillReceiptRefs(ctx); err != nil {
-		log.Fatalf("receipts backfill: %v", err)
+		fatal("receipts backfill", err)
 	}
 	go svc.RunJobs(ctx)
 	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           (&httpapi.Server{Svc: svc, Cfg: cfg, Hub: hub, Cache: cacheStore}).Handler(),
+		Addr:    cfg.Addr,
+		Handler: (&httpapi.Server{Svc: svc, Cfg: cfg, Hub: hub, Cache: cacheStore}).Handler(),
+		// No overall read/write timeout: WebSockets stay open. Headers must
+		// arrive quickly, bodies are capped per route, idle keep-alives close.
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 	go func() {
 		<-ctx.Done()
+		// Finish requests in flight; most platforms allow 10s after SIGTERM.
 		sh, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sh)
 	}()
 	log.Printf("nibbl api on %s (paystack %s)", cfg.Addr, svc.Pay.EffectiveMode())
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
+		fatal("server stopped", err)
 	}
+}
+
+// fatal logs at error level, sends queued error reports, and exits.
+func fatal(msg string, err error) {
+	slog.Error(msg, "error", err)
+	observe.Capture(context.Background(), err, map[string]string{"stage": "startup"})
+	observe.Flush(2 * time.Second)
+	os.Exit(1)
 }
 
 // mailer uses Resend when a key is set, and otherwise sends nothing.
@@ -144,4 +171,25 @@ func buildSender(cfg config.Config) messaging.Provider {
 		log.Printf("whatsapp: log only (set WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID for Meta Cloud API)")
 	}
 	return messaging.NewRouter(sms, wa, cfg.ResendAPIKey != "")
+}
+
+// healthcheck asks the local API whether it's ready. Exit 0 means yes.
+func healthcheck() int {
+	addr := os.Getenv("API_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	c := &http.Client{Timeout: 3 * time.Second}
+	res, err := c.Get("http://" + addr + "/ready")
+	if err != nil {
+		return 1
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }

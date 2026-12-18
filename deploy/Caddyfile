@@ -1,0 +1,15 @@
+# HTTPS for staging on one server. Caddy gets and renews certificates by
+# itself; point both domains' DNS at this server first.
+{$WEB_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	# WebSockets (/api/ws) pass straight through.
+	reverse_proxy api:8080 {
+		health_uri /ready
+		health_interval 15s
+	}
+}

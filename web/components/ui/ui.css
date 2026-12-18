@@ -629,8 +629,12 @@
   min-height: 56px;
 }
 
-/* On wider screens a sheet becomes a centred dialog. */
+/* On wider screens, sheets stay column-sized and dialog variants centre cleanly. */
 @media (min-width: 640px) {
+  .u-sheet[data-variant="sheet"] {
+    width: min(520px, calc(100vw - 32px));
+    margin-inline: auto;
+  }
   .u-sheet[data-variant="dialog"] {
     inset: 50% auto auto 50%;
     width: min(520px, calc(100vw - 48px));

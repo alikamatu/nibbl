@@ -2,6 +2,9 @@
 .env
 .env.local
 .env.*.local
+# Per-environment settings hold secrets: keep them out of git.
+.env.*
+!.env.example
 *.pem
 
 # Dependencies

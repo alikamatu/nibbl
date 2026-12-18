@@ -1,0 +1,82 @@
+# Staging on one server: API, web app, Redis and Caddy (automatic HTTPS).
+# The database is MongoDB Atlas (or any replica set), set in .env.staging.
+#
+#   cp .env.example .env.staging   # fill it in: APP_ENV=staging, https URLs, test keys
+#   docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+#
+# See docs/deploy.md.
+services:
+  api:
+    build:
+      context: ./backend
+      args:
+        RELEASE: ${RELEASE:-staging}
+    env_file: .env.staging
+    environment:
+      APP_ENV: ${APP_ENV:-staging}
+      API_ADDR: ":8080"
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - api-files:/app/data # only used when STORAGE_DRIVER=local
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?set API_DOMAIN}
+        NEXT_PUBLIC_SITE_URL: https://${WEB_DOMAIN:?set WEB_DOMAIN}
+        NEXT_PUBLIC_APP_ENV: ${APP_ENV:-staging}
+        NEXT_PUBLIC_RELEASE: ${RELEASE:-staging}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_MAP_TILE_URL: ${NEXT_PUBLIC_MAP_TILE_URL:-}
+        NEXT_PUBLIC_MAP_ATTRIBUTION: ${NEXT_PUBLIC_MAP_ATTRIBUTION:-}
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - web
+      - api
+    restart: unless-stopped
+
+volumes:
+  api-files:
+  caddy-data:

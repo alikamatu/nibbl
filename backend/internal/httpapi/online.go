@@ -19,12 +19,14 @@ func (s *Server) mountStorefront(r chi.Router) {
 	search := newSharedRateLimiter(s.Cache, "geo-search", 60, time.Minute)
 	checkout := newSharedRateLimiter(s.Cache, "online-checkout", 20, 10*time.Minute)
 	quotes := newSharedRateLimiter(s.Cache, "online-quote", 120, time.Minute)
+	lookup := newSharedRateLimiter(s.Cache, "online-track-phone", 30, time.Minute)
 	r.Route("/api/s/{slug}", func(r chi.Router) {
 		r.Get("/", s.storefront)
 		r.With(search.middleware).Get("/places", s.storePlaces)
 		r.With(search.middleware).Get("/places/reverse", s.storeReverse)
 		r.With(quotes.middleware).Post("/quote", s.storeQuote)
 		r.With(checkout.middleware).Post("/orders", s.storeCheckout)
+		r.With(lookup.middleware).Post("/orders/lookup", s.storeTrackByPhone)
 		r.With(checkout.middleware).Post("/orders/{id}/pay", s.storePay)
 		r.Get("/orders/{id}", s.storeTrack)
 	})
@@ -94,6 +96,18 @@ func (s *Server) storeTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Svc.TrackOnlineOrder(r.Context(), chi.URLParam(r, "slug"), id, r.URL.Query().Get("key"))
+	s.ok(w, out, err)
+}
+
+func (s *Server) storeTrackByPhone(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Phone string `json:"phone"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "Enter the phone number you used for your order."})
+		return
+	}
+	out, err := s.Svc.LookupOnlineOrdersByPhone(r.Context(), chi.URLParam(r, "slug"), in.Phone)
 	s.ok(w, out, err)
 }
 

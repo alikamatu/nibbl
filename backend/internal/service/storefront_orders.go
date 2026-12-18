@@ -3,13 +3,16 @@ package service
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
+	"github.com/nibbl-menu/nibbl/internal/messaging"
 	"github.com/nibbl-menu/nibbl/internal/model"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -55,12 +58,126 @@ func (s *Service) TrackOnlineOrder(ctx context.Context, slug string, orderID pri
 	out := s.onlineView(rest, order, StoreBranch{
 		ID: br.ID.Hex(), Name: br.Name, Address: br.Address, Landmark: br.Landmark,
 		Phone: firstNonBlank(br.Phone, rest.Phone), MapsURL: firstNonBlank(br.MapsURL, rest.MapsURL),
+		Location: br.Location,
 	})
 	if order.PaymentStatus == model.PayPaid {
 		var rec model.Receipt
 		if err := s.c("receipts").FindOne(ctx, bson.M{"orderId": order.ID}).Decode(&rec); err == nil {
 			out.ReceiptRef = receiptRef(rec)
 		}
+	}
+	return out, nil
+}
+
+// redactOnlineOrder strips personal details (name, phone, email, delivery
+// address, notes) so phone-only lookups show live order progress without
+// exposing customer PII or secret tracking keys.
+func redactOnlineOrder(o model.Order) model.Order {
+	o.GuestProfileID = primitive.NilObjectID
+	o.GuestName = ""
+	o.GuestPhone = ""
+	o.CouponCode = ""
+	o.CouponCodeID = primitive.NilObjectID
+	if o.Fulfilment != nil {
+		f := model.Fulfilment{
+			ScheduledFor: o.Fulfilment.ScheduledFor,
+			ReadyBy:      o.Fulfilment.ReadyBy,
+			DistanceKm:   o.Fulfilment.DistanceKm,
+			DeliveryFee:  o.Fulfilment.DeliveryFee,
+			OutAt:        o.Fulfilment.OutAt,
+			CompletedAt:  o.Fulfilment.CompletedAt,
+		}
+		if o.Status == model.OrderOutForDelivery {
+			f.RiderName = o.Fulfilment.RiderName
+		}
+		o.Fulfilment = &f
+	}
+	return o
+}
+
+// LookupOnlineOrdersByPhone returns recent online orders for a phone number at
+// this restaurant so a customer who lost their tracking link can follow along.
+func (s *Service) LookupOnlineOrdersByPhone(ctx context.Context, slug, rawPhone string) ([]OnlineOrder, error) {
+	digits := messaging.NormalizePhone(rawPhone, s.Cfg.ArkeselDefaultCountry)
+	if len(digits) < 8 || len(digits) > 15 {
+		return nil, E(400, "Enter the phone number you used for your order.")
+	}
+	var rest model.Restaurant
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	err := s.c("restaurants").FindOne(ctx, bson.M{"slug": slug}).Decode(&rest)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, E(404, "We couldn't find that restaurant.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	rest.Normalize()
+
+	variants := s.phoneVariants(digits)
+	if norm := NormPhone(rawPhone); norm != "" {
+		seen := false
+		for _, v := range variants {
+			if v == norm {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			variants = append(variants, norm)
+		}
+	}
+
+	cur, err := s.c("orders").Find(ctx,
+		bson.M{
+			"restaurantId": rest.ID,
+			"channel":      "online",
+			"guestPhone":   bson.M{"$in": variants},
+		},
+		options.Find().SetSort(bson.D{{Key: "createdAt", Value: -1}}).SetLimit(10),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	var orders []model.Order
+	if err := cur.All(ctx, &orders); err != nil {
+		return nil, err
+	}
+	if len(orders) == 0 {
+		return []OnlineOrder{}, nil
+	}
+
+	branchIDs := make([]primitive.ObjectID, 0, len(orders))
+	seenBr := map[primitive.ObjectID]bool{}
+	for _, o := range orders {
+		if !o.BranchID.IsZero() && !seenBr[o.BranchID] {
+			seenBr[o.BranchID] = true
+			branchIDs = append(branchIDs, o.BranchID)
+		}
+	}
+	branches := map[primitive.ObjectID]model.Branch{}
+	if len(branchIDs) > 0 {
+		bcur, err := s.c("branches").Find(ctx, bson.M{"_id": bson.M{"$in": branchIDs}, "restaurantId": rest.ID})
+		if err == nil {
+			defer bcur.Close(ctx)
+			for bcur.Next(ctx) {
+				var br model.Branch
+				if bcur.Decode(&br) == nil {
+					branches[br.ID] = br
+				}
+			}
+		}
+	}
+
+	out := make([]OnlineOrder, 0, len(orders))
+	for _, o := range orders {
+		br := branches[o.BranchID]
+		view := s.onlineView(rest, redactOnlineOrder(o), StoreBranch{
+			ID: br.ID.Hex(), Name: br.Name, Address: br.Address, Landmark: br.Landmark,
+			Phone: firstNonBlank(br.Phone, rest.Phone), MapsURL: firstNonBlank(br.MapsURL, rest.MapsURL),
+			Location: br.Location,
+		})
+		out = append(out, view)
 	}
 	return out, nil
 }

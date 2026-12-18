@@ -54,6 +54,8 @@ func EnsureIndexes(ctx context.Context, database *mongo.Database) error {
 			// Deliveries board and unpaid online orders that expire.
 			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "type", Value: 1}, {Key: "status", Value: 1}}},
 			{Keys: bson.D{{Key: "channel", Value: 1}, {Key: "status", Value: 1}, {Key: "createdAt", Value: 1}}},
+			// Online order lookup by phone number on a restaurant's ordering page.
+			{Keys: bson.D{{Key: "restaurantId", Value: 1}, {Key: "channel", Value: 1}, {Key: "guestPhone", Value: 1}, {Key: "createdAt", Value: -1}}},
 		}},
 		{"payments", []mongo.IndexModel{
 			{Keys: bson.D{{Key: "reference", Value: 1}}, Options: uniq()},

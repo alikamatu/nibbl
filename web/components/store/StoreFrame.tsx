@@ -5,6 +5,7 @@ import { useParams, usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Item } from "@/components/guest/GuestFrame";
 import { Mark } from "@/components/home/Visuals";
+import { IconClock } from "@/components/ui/icons";
 import { api } from "@/lib/api";
 import { buildGuestThemeVars, resolveBrandTheme } from "@/lib/brandTheme";
 import { money } from "@/lib/format";
@@ -182,6 +183,7 @@ export function StoreFrame({ children }: { children: React.ReactNode }) {
   const count = lines.reduce((n, l) => n + l.qty, 0);
   const total = lines.reduce((n, l) => n + l.unitPrice * l.qty, 0);
   const onMenu = path === `/order/${slug}`;
+  const onTrack = path === `/order/${slug}/track`;
 
   return (
     <StoreCtx.Provider value={ctx}>
@@ -208,6 +210,12 @@ export function StoreFrame({ children }: { children: React.ReactNode }) {
                 {data?.restaurant.name || "Order online"}
               </span>
             </Link>
+            {!onTrack ? (
+              <Link href={`/order/${slug}/track`} className="u-btn u-btn-soft u-btn-sm shrink-0">
+                <IconClock size={15} />
+                <span>Track order</span>
+              </Link>
+            ) : null}
           </header>
           <main id="main" className="guest-main">
             <div key={path} className="u-enter">

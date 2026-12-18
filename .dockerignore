@@ -1,0 +1,14 @@
+# Build context for web/Dockerfile (the repository root).
+**/node_modules
+**/.next
+**/.turbo
+.git
+.husky
+.github
+.claude
+backend
+docs
+.env
+.env.*
+!.env.example
+*.log

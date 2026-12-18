@@ -1,0 +1,6 @@
+bin/
+data/
+seed-output.json
+*.test
+.env
+.env.*

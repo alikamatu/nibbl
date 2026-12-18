@@ -50,7 +50,10 @@ type Config struct {
 	// GeocoderURL is a Photon server for address search ("off" disables it).
 	GeocoderURL string
 	// GeoCountry limits address search to one country (ISO 3166 alpha-2).
-	GeoCountry            string
+	GeoCountry string
+	// SentryDSN turns on error reporting; Release tags reports with the build.
+	SentryDSN             string
+	Release               string
 	WhatsAppTplOTP        string
 	WhatsAppTplOrderReady string
 	WhatsAppTplWinback    string
@@ -85,7 +88,7 @@ func Load() Config {
 	}
 	appEnv := strings.ToLower(env("APP_ENV", "development"))
 	devLinks := env("DEV_RETURN_OTP", map[bool]string{true: "true", false: "false"}[appEnv == "development"]) == "true"
-	if appEnv == "production" {
+	if appEnv == "production" || appEnv == "staging" {
 		devLinks = false // never hand out codes or reset links in API responses
 	}
 	return Config{
@@ -127,6 +130,8 @@ func Load() Config {
 		WhatsAppTemplateLang:  strings.TrimSpace(env("WHATSAPP_TEMPLATE_LANG", "en")),
 		GeocoderURL:           strings.TrimSpace(env("GEOCODER_URL", "https://photon.komoot.io")),
 		GeoCountry:            strings.ToUpper(strings.TrimSpace(env("GEO_COUNTRY", "GH"))),
+		SentryDSN:             strings.TrimSpace(env("SENTRY_DSN", "")),
+		Release:               strings.TrimSpace(env("RELEASE", env("GIT_SHA", "dev"))),
 		WhatsAppTplOTP:        strings.TrimSpace(env("WHATSAPP_TPL_OTP", "nibbl_login_code")),
 		WhatsAppTplOrderReady: strings.TrimSpace(env("WHATSAPP_TPL_ORDER_READY", "nibbl_order_ready")),
 		WhatsAppTplWinback:    strings.TrimSpace(env("WHATSAPP_TPL_WINBACK", "nibbl_winback")),
@@ -154,25 +159,66 @@ func Load() Config {
 // Production reports whether APP_ENV is production.
 func (c Config) Production() bool { return c.AppEnv == "production" }
 
-// Validate refuses settings that are unsafe in production.
+// Deployed reports whether this is a shared environment (staging or
+// production), where development shortcuts must be off.
+func (c Config) Deployed() bool { return c.AppEnv == "production" || c.AppEnv == "staging" }
+
+// Validate refuses settings that are unsafe once deployed. Staging may use
+// Paystack test keys; production needs live ones.
 func (c Config) Validate() error {
-	if !c.Production() {
+	if !c.Deployed() {
 		return nil
 	}
 	var problems []string
-	if len(c.JWTSecret) < 32 || c.JWTSecret == "dev-only-change-me" || strings.Contains(c.JWTSecret, "replace-with") {
-		problems = append(problems, "JWT_SECRET must be a random string of at least 32 characters")
+	need := func(ok bool, msg string) {
+		if !ok {
+			problems = append(problems, msg)
+		}
 	}
-	if c.ResendAPIKey == "" {
-		problems = append(problems, "RESEND_API_KEY is required so verification and reset emails are delivered")
-	}
-	if !strings.HasPrefix(c.AppBaseURL, "https://") {
-		problems = append(problems, "APP_BASE_URL must use https")
+	need(len(c.JWTSecret) >= 32 && c.JWTSecret != "dev-only-change-me" && !strings.Contains(c.JWTSecret, "replace-with"),
+		"JWT_SECRET must be a random string of at least 32 characters")
+	need(c.ResendAPIKey != "", "RESEND_API_KEY is required so verification and reset emails are delivered")
+	need(strings.HasPrefix(c.AppBaseURL, "https://"), "APP_BASE_URL must use https")
+	need(strings.HasPrefix(c.APIPublicURL, "https://"), "API_PUBLIC_URL must use https (it's in receipt, file and webhook links)")
+	need(c.CORSOrigin != "" && !strings.Contains(c.CORSOrigin, "*") && !strings.Contains(c.CORSOrigin, "http://"),
+		"CORS_ORIGIN must list the web app's https origin, with no wildcard")
+	need(!strings.Contains(c.MongoURI, "127.0.0.1") && !strings.Contains(c.MongoURI, "localhost"),
+		"MONGO_URI points at this machine; use the managed database")
+	if c.AppEnv == "production" {
+		need(c.PaystackMode == "live" && strings.HasPrefix(c.PaystackSecret, "sk_live_"),
+			"PAYSTACK_MODE must be live with a sk_live_ key in production")
+		need(c.StorageDriver == "s3", "STORAGE_DRIVER must be s3 in production: containers lose local files")
+	} else {
+		need(!c.PaystackMock(), "PAYSTACK_MODE and PAYSTACK_SECRET_KEY must be set (test keys are fine on staging)")
 	}
 	if len(problems) > 0 {
-		return errors.New("unsafe production config: " + strings.Join(problems, "; "))
+		return errors.New("unsafe " + c.AppEnv + " config: " + strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// Warnings are settings that work but should be fixed before real traffic.
+func (c Config) Warnings() []string {
+	if !c.Deployed() {
+		return nil
+	}
+	var w []string
+	if c.SentryDSN == "" {
+		w = append(w, "SENTRY_DSN is empty: errors are only logged, not reported")
+	}
+	if c.RedisURL == "" {
+		w = append(w, "REDIS_URL is empty: rate limits and caches are per instance, which is fine for one instance only")
+	}
+	if c.ResendWebhookSecret == "" {
+		w = append(w, "RESEND_WEBHOOK_SECRET is empty: email bounces and complaints aren't recorded")
+	}
+	if strings.Contains(c.GeocoderURL, "photon.komoot.io") {
+		w = append(w, "GEOCODER_URL is the public Photon service: self-host Photon or use a keyed provider for real traffic")
+	}
+	if c.StorageDriver != "s3" {
+		w = append(w, "STORAGE_DRIVER is local: mount a persistent volume at STORAGE_PATH or files are lost on redeploy")
+	}
+	return w
 }
 
 func (c Config) PaystackMock() bool {
